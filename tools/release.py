@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 import pathlib
+import shlex
 import subprocess
 from release_version import ROOT, advance_version, read_version
 
@@ -20,13 +21,17 @@ def main():
     image = 'fieldbus-toolkit:rust-windows'
     subprocess.run(docker + ['build', '--target', 'windows', '-f', 'packaging/Dockerfile.rust',
                               '-t', image, '.'], cwd=ROOT, check=True)
+    owner = f'{os.getuid()}:{os.getgid()}'
     for command in [
+        ['env', 'CARGO_TARGET_DIR=/work/build/rust-target', 'cargo', 'test', '--locked', '--offline', '--workspace'],
         ['sh', 'tools/package-linux.sh'],
         ['python3', 'tools/package-windows.py'],
         ['python3', 'tools/package-msi.py'],
     ]:
+        # Outputs are returned to the invoking user even when a step fails.
+        script = f'{shlex.join(command)}; status=$?; mkdir -p dist; chown -R {owner} dist build; exit $status'
         subprocess.run(docker + ['run', '--rm', '--network', 'none', '-v', str(ROOT) + ':/work',
-                       image, *command], cwd=ROOT, check=True)
+                       image, 'sh', '-c', script], cwd=ROOT, check=True)
     dist = ROOT / 'dist'
     names = [f'fieldbus-toolkit_{version}_amd64.deb', f'fieldbus-toolkit_{version}_windows-x64.zip',
              f'fieldbus-toolkit_{version}_windows-x64.msi']

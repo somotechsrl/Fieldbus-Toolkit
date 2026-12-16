@@ -6,4 +6,3 @@ __pycache__/
 .venv/
 /target/
 dist/
-vendor/python-embedded-amd64.zip

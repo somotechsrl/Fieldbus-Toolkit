@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-release_version=$(python tools/release_version.py)
+release_version=$(python3 tools/release_version.py)
 export CARGO_TARGET_DIR=/work/build/rust-target
 cargo build --locked --offline --release
 stage=$(mktemp -d)
@@ -10,6 +10,7 @@ export NATIVE_OUTPUT=$base/opt/fieldbus-toolkit/native
 sh tools/build-native.sh linux
 mkdir -p "$base/DEBIAN" "$base/opt/fieldbus-toolkit" "$base/usr/share/applications" "$base/usr/share/doc/fieldbus-toolkit/vendor" "$base/usr/lib/udev/rules.d"
 install -m 644 packaging/72-fieldbus-toolkit-serial.rules "$base/usr/lib/udev/rules.d/"
+install -D -m 644 packaging/icon/fieldbus-toolkit.svg "$base/usr/share/icons/hicolor/scalable/apps/fieldbus-toolkit.svg"
 install -m 755 packaging/deb-postinst "$base/DEBIAN/postinst"
 install -m 755 packaging/deb-postrm "$base/DEBIAN/postrm"
 install -m 755 "$CARGO_TARGET_DIR/release/Fieldbus-Toolkit" "$base/opt/fieldbus-toolkit/Fieldbus-Toolkit"
@@ -35,7 +36,7 @@ Type=Application
 Name=Fieldbus Toolkit
 Comment=Diagnostica USB/RS485 Aurora e Modbus
 Exec=/opt/fieldbus-toolkit/Fieldbus-Toolkit
-Icon=utilities-system-monitor
+Icon=fieldbus-toolkit
 Terminal=false
 Categories=Development;Electronics;
 DESKTOP

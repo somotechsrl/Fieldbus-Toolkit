@@ -19,7 +19,8 @@ La repository pubblica ospita istruzioni e pacchetti, senza il checkout sorgente
   desktop richiedono invece i permessi del gruppo della porta (di solito `dialout`).
 - Windows 10/11 x64: installare il `.msi` e aprire **Fieldbus Toolkit** dal desktop
   o dal menu Start; disinstallazione dalle impostazioni Windows. In alternativa estrarre tutta la cartella ZIP e aprire
-  **Fieldbus-Toolkit.exe**. Il runtime è incluso. L'adattatore deve essere
+  **Fieldbus-Toolkit.exe**. Il programma è un eseguibile nativo, senza runtime
+  aggiuntivi; la cartella `native` contiene i componenti SMA (YASDI). L'adattatore deve essere
   riconosciuto come porta COM in Gestione dispositivi; usare il driver firmato
   fornito dal produttore dell'adattatore quando necessario.
 
@@ -36,11 +37,20 @@ seriale USB verificabile richiedono una scelta esplicita dell’adattatore prese
 terminano il processo di lettura e conservano i risultati già ricevuti. Il
 pulsante **Chiudi applicazione** arresta anche il processo locale.
 
+Con più indirizzi Unit/Slave i risultati compaiono in forma sintetica: una
+riga per indirizzo con esito colorato e testuale (OK, parziale, errore, in
+attesa o non letto), il numero di indirizzi riusciti e in errore e una legenda.
+Un clic sulla riga, o sul pulsante «i» anche da tastiera, apre i valori letti e
+la diagnostica di quell’indirizzo. Con un solo indirizzo la tabella mostra
+direttamente i valori.
+
 I profili possono essere preparati e salvati anche senza adattatore collegato;
 la porta va selezionata prima della prova. I profili vengono creati direttamente nel programma, in SQLite con colonne
 tipizzate e FK; non vengono importati dati o credenziali NoWireOS. Risultati
 correnti e log possono essere esportati in CSV/testo. I risultati rimangono in
-memoria fino alla chiusura o al nuovo test.
+memoria fino alla chiusura o al nuovo test. Dalla 0.1.6 l’identità degli
+adattatori è calcolata dal programma nativo: i profili seriali salvati con le
+versioni precedenti chiedono una sola volta di riselezionare l’adattatore.
 
 ## Protocolli
 
@@ -67,52 +77,75 @@ La traccia ha limiti di memoria dichiarati, con conservazione degli eventi recen
 
 ## Indipendenza e motore condiviso
 
-`vendor/fieldbus_core-*.whl` contiene soltanto i lettori condivisi Aurora,
-Refusol e Modbus. La sorgente canonica è registrata con commit e SHA-256 in
-`vendor/provenance.json`; il codice di protocollo non viene ricopiato nelle
-schermate. Il wheel incluso rende anche la build riproducibile senza un
-checkout di NoWireOS. `tools/refresh-shared-engine.py` è uno strumento opzionale
-per aggiornare quel componente dal progetto sorgente, non una dipendenza del programma.
+Il programma è scritto in Rust. `vendor/fieldbus-core` contiene i lettori
+Aurora, Refusol, Modbus e l'accesso seriale: è un porting dei lettori Python
+condivisi di NoWireOS-U, usato da interfaccia e worker senza copie nelle
+schermate. `vendor/provenance.json` registra il commit di riferimento e lo
+SHA-256 di ogni sorgente usata. `tools/refresh-shared-engine.py <checkout>
+--commit <commit>` legge quel commit in sola lettura (`git show`), copia catalogo
+e sorgenti YASDI e genera le tabelle dei protocolli; i parser vanno confrontati
+con le sorgenti di riferimento prima di una nuova release. Non è una dipendenza
+del programma: nessun checkout NoWireOS è necessario per costruirlo o usarlo.
 
 YASDI è collegata dinamicamente (LGPL 2.1); sorgente originale e script delle
 modifiche di compatibilità sono distribuiti insieme all'applicazione. Le patch
 riguardano include Windows/MinGW, handle Windows, termios e inizializzazione
 memoria. Non vengono installati driver kernel, servizi o regole VPN.
 
+La porta seriale è riservata con un `flock` esclusivo, rilasciato dal sistema
+anche quando il worker viene terminato per arresto o timeout.
+
 ## Sviluppo e build
 
-Build e test avvengono in container, senza dipendenze aggiunte all'host.
-I Dockerfile sono in `packaging/`. Compilare la libreria nativa con
-`tools/build-native.sh linux|windows`, poi usare `tools/package-linux.sh` e
-`tools/package-windows.py`. Il runtime Windows ufficiale è verificato tramite
-SHA-256 prima dell'estrazione. Il catalogo e le versioni delle dipendenze sono inclusi.
+Build e test avvengono nel container `packaging/Dockerfile.rust`, senza
+dipendenze aggiunte all'host. Con l'immagine `fieldbus-toolkit:rust-windows`:
 
-Le prove automatiche usano pseudo-terminali e server locali. Le build Windows
-sono inoltre provate con Wine nel container. Questo non sostituisce il collaudo
-con un adattatore fisico su Windows: nessun inverter o impianto reale viene
-interrogato durante la preparazione.
+```sh
+docker run --rm --network none -v "$PWD":/work fieldbus-toolkit:rust-windows \
+  env CARGO_TARGET_DIR=/work/build/rust-target cargo test --locked --offline --workspace
+```
 
-Per generare l'installer MSI dalla build Windows completa usare
-`packaging/Dockerfile.msi` e `python tools/package-msi.py` nel container.
-`python tests/msi_check.py` verifica in Wine installazione, integrità dei file,
-menu Start e desktop, lettura Modbus TCP simulata e disinstallazione.
-Con `MSI_TEST_UPGRADE=1` verifica anche l’aggiornamento dall’MSI precedente.
+I test coprono parser e trame del motore condiviso, configurazione, profili
+SQLite, identità adattatore, diagnostica, esportazione CSV, worker reale su
+pseudo-terminali e TCP simulati, job, timeout, arresto e rilascio della porta.
+Nessun inverter o impianto reale viene interrogato.
+
+Controlli dei pacchetti, nel container dopo la build:
+
+- `python3 tests/deb_check.py` e `python3 tests/deb_usb_check.py`: contenuto del
+  DEB, hook udev, binario distribuito e lettura RTU da un nodo USB simulato;
+- `python3 tests/windows_check.py`: eseguibile Windows sotto Wine;
+- `python3 tests/msi_check.py`, anche con `MSI_TEST_UPGRADE=1`: installazione,
+  aggiornamento dall'MSI precedente senza file residui, riparazione, lettura
+  Modbus TCP e disinstallazione;
+- `xvfb-run -a python3 tests/msi_ui_check.py` (Docker con `--init`): finestre
+  dell'installer, guidate da un piccolo programma Windows compilato con MinGW;
+- `TOOLKIT_BINARY=… python3 tests/browser_check.py` in un'immagine Playwright:
+  interfaccia a 1440 e 390 pixel.
+
+Le build Windows sono provate con Wine: questo non sostituisce il collaudo con
+un adattatore fisico su Windows. Wine 8 non include `bcryptprimitives.dll`,
+presente in Windows 10/11 e richiesta dall'eseguibile: `tests/wine_prefix.py`
+aggiunge una sostituta solo nel prefisso Wine di prova, mai nei pacchetti.
+
+L'icona ha un'unica sorgente, `packaging/icon/fieldbus-toolkit.svg`;
+`tools/render-icon.sh` rigenera nel container il file `.ico` per Windows.
+
+L'installer MSI è generato da `tools/package-msi.py` nel container Rust.
 L’installer crea il collegamento sul desktop pubblico, visibile a tutti gli utenti,
 e mostra una schermata di completamento, annullamento o errore. Rieseguendo
 l’installer si possono ripristinare anche i collegamenti mancanti.
 
-La versione canonica è `fieldbus_toolkit/__init__.py`: API, interfaccia,
-metadati Python, eseguibile Windows, MSI e nomi dei pacchetti la riutilizzano.
-`python tools/release.py` incrementa automaticamente la patch una sola volta e
-costruisce tutti i pacchetti nei container, preparando i checksum della release.
+La versione canonica è `fieldbus_toolkit/__init__.py`, accanto a interfaccia
+web e catalogo inclusi nell'eseguibile: API, interfaccia, eseguibile Windows,
+MSI e nomi dei pacchetti la riutilizzano. `python3 tools/release.py` incrementa
+automaticamente la patch una sola volta, esegue i test e costruisce tutti i
+pacchetti nei container, preparando i checksum della release.
 `--bump minor` e `--bump major` scelgono l’incremento. `--prepare-only` prepara
 soltanto la versione; `--reuse-version` ricostruisce quella corrente senza
 incrementarla. Le build dei singoli pacchetti non incrementano la versione.
 L’MSI rifiuta una build Windows con versione diversa dalla sorgente corrente.
 
-Per il collaudo grafico nei container usare `--init` con Docker e avviare
-`xvfb-run -a python tests/msi_ui_check.py`: verifica annullamento, installazione,
-conferma finale, ripristino dell’icona alla reinstallazione e disinstallazione.
 
 I pacchetti Windows non sono firmati: possono comparire avvisi di editore
 sconosciuto o SmartScreen. Occorre un certificato di firma software riconosciuto

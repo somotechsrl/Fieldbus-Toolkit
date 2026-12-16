@@ -42,6 +42,15 @@ with tempfile.TemporaryDirectory() as folder:
         assert invoke('postrm', action, offline='1') == ['control --reload-rules']
     assert invoke('postrm', 'upgrade') == []
     assert invoke('postrm', 'failed-upgrade') == []
+    icon = payload / 'usr/share/icons/hicolor/scalable/apps/fieldbus-toolkit.svg'
+    assert icon.read_bytes() == (root / 'packaging/icon/fieldbus-toolkit.svg').read_bytes()
+    assert 'Icon=fieldbus-toolkit\n' in (payload / 'usr/share/applications/fieldbus-toolkit.desktop').read_text()
+    application = payload / 'opt/fieldbus-toolkit'
+    assert sorted(p.name for p in application.iterdir()) == ['Fieldbus-Toolkit', 'native'], list(application.iterdir())
+    assert (application / 'native/nowireos-yasdi').is_file() and list((application / 'native').glob('libyasdi*.so*'))
+    assert not list(payload.rglob('*.py')) and not list(payload.rglob('python*')), 'runtime Python nel pacchetto'
+    version_output = subprocess.run([str(application / 'Fieldbus-Toolkit'), '--version'], capture_output=True, text=True, check=True)
+    assert version_output.stdout.strip() == version, version_output.stdout
     subprocess.run([str(payload / 'opt/fieldbus-toolkit/Fieldbus-Toolkit'), '--self-test'],
                    check=True, env=dict(os.environ, XDG_DATA_HOME=str(base / 'data')))
-print('DEB OK: packaged rule, connected/offline udev lifecycle, upgrade/removal hooks, bundled self-test')
+print('DEB OK: native binary only, version, packaged rule, connected/offline udev lifecycle, upgrade/removal hooks, bundled self-test')

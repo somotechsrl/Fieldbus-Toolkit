@@ -1,4 +1,0 @@
-FROM python:3.11-slim-bookworm
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev make cmake binutils unzip dpkg-dev && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir pyinstaller==6.22.3 pyserial==3.5 pymodbus==3.11.1
-WORKDIR /work

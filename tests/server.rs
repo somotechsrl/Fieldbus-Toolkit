@@ -9,6 +9,8 @@ use std::{thread, time::{Duration, Instant}};
 fn local_session_is_required() {
     let server = Server::start();
     assert_eq!(server.request("GET", "/", None, &[]).0, 200);
+    let (status, icon) = server.request("GET", "/favicon.svg", None, &[]);
+    assert!(status == 200 && icon.starts_with(b"<svg"));
     assert_eq!(server.request("GET", "/api/catalog", None, &[]).0, 403);
     assert_eq!(server.request("GET", "/api/catalog", None, &[("X-Toolkit-Token", "wrong")]).0, 403);
     let token = server.token.clone();

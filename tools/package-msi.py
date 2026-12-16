@@ -29,6 +29,8 @@ element(product, 'Media', Id='1', Cabinet='fieldbus.cab', EmbedCab='yes')
 element(product, 'Property', Id='ARPCOMMENTS', Value='Diagnostica locale in sola lettura USB/RS485 e Modbus TCP.')
 element(product, 'Property', Id='ARPNOMODIFY', Value='1')
 element(product, 'Property', Id='REINSTALLMODE', Value='amus')
+element(product, 'Icon', Id='FieldbusToolkit.ico', SourceFile='../packaging/icon/fieldbus-toolkit.ico')
+element(product, 'Property', Id='ARPPRODUCTICON', Value='FieldbusToolkit.ico')
 helper = ROOT / 'build/msi-folders.dll'
 subprocess.run(['x86_64-w64-mingw32-gcc', '-shared', '-Os',
                 str(ROOT / 'packaging/msi-folders.c'), '-o', str(helper),
@@ -81,7 +83,7 @@ for directory, component_id, guid_name, shortcut_id, remove_folder in (
                        Guid=str(uuid.uuid5(NAMESPACE, guid_name)), Win64='yes')
     element(shortcut, 'Shortcut', Id=shortcut_id, Name='Fieldbus Toolkit',
             Target='[INSTALLDIR]Fieldbus-Toolkit.exe', WorkingDirectory='INSTALLDIR',
-            Description='Diagnostica USB/RS485 e Modbus TCP')
+            Description='Diagnostica USB/RS485 e Modbus TCP', Icon='FieldbusToolkit.ico')
     if remove_folder:
         element(shortcut, 'RemoveFolder', Id='RemoveStartMenuFolder', On='uninstall')
     element(shortcut, 'RegistryValue', Root='HKLM', Key=r'Software\Somotech\FieldbusToolkit',

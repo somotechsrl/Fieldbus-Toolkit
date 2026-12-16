@@ -3,6 +3,8 @@ use std::{env, fs, path::PathBuf, process::Command};
 fn main() {
     let source = "fieldbus_toolkit/__init__.py";
     println!("cargo:rerun-if-changed={source}");
+    let icon = "packaging/icon/fieldbus-toolkit.ico";
+    println!("cargo:rerun-if-changed={icon}");
     let content = fs::read_to_string(source).expect("version source");
     let (_, value) = content.split_once('=').expect("version assignment");
     let version = value.trim().trim_matches(['\'', '"']);
@@ -15,8 +17,10 @@ fn main() {
         let resource = out.join("version.rc");
         let object = out.join("version.o");
         let numbers = version.replace('.', ",");
+        let icon = fs::canonicalize(icon).expect("application icon").display().to_string().replace('\\', "/");
         fs::write(&resource, format!(r#"
 #include <windows.h>
+1 ICON "{icon}"
 1 VERSIONINFO
 FILEVERSION {numbers},0
 PRODUCTVERSION {numbers},0

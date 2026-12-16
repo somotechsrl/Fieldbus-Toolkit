@@ -1,5 +1,8 @@
 """Install, run and remove the MSI in a disposable Wine container."""
 import hashlib,json,os,pathlib,socket,struct,subprocess,threading,runpy
+from wine_prefix import prepare
+
+prepare()
 
 root = pathlib.Path('/work')
 __version__ = runpy.run_path(str(root / 'fieldbus_toolkit/__init__.py'))['__version__']
@@ -7,7 +10,8 @@ prefix = pathlib.Path(os.environ['WINEPREFIX'])
 msi = 'Z:\\work\\dist\\fieldbus-toolkit_' + __version__ + '_windows-x64.msi'
 properties = subprocess.check_output(['msiinfo', 'export', str(root / 'dist' / f'fieldbus-toolkit_{__version__}_windows-x64.msi'), 'Property'], text=True)
 assert f'ProductVersion\t{__version__}' in properties
-previous_version = os.environ.get('MSI_PREVIOUS_VERSION', '0.1.1')
+assert 'ARPPRODUCTICON\tFieldbusToolkit.ico' in properties
+previous_version = os.environ.get('MSI_PREVIOUS_VERSION', '0.1.5')
 previous_name = f'fieldbus-toolkit_{previous_version}_windows-x64.msi'
 previous_msi = 'Z:\\work\\dist\\' + previous_name
 
@@ -21,8 +25,10 @@ if os.environ.get('MSI_TEST_UPGRADE') == '1':
 wine('msiexec', '/i', msi, '/qn', '/L*v', r'Z:\work\build\msi-install.log')
 install = prefix / 'drive_c/Program Files/Fieldbus Toolkit'
 assert install.is_dir(), list((prefix / 'drive_c/Program Files').iterdir())
-payload = root / 'build/windows/Fieldbus-Toolkit'
-files = [p for p in payload.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc']
+payload = root / 'build/rust-windows/Fieldbus-Toolkit'
+files = [p for p in payload.rglob('*') if p.is_file()]
+installed = sorted(str(p.relative_to(install)) for p in install.rglob('*') if p.is_file())
+assert installed == sorted(str(p.relative_to(payload)) for p in files), 'File residui o mancanti: ' + str(set(installed) ^ {str(p.relative_to(payload)) for p in files})
 for path in files:
     dest = install / path.relative_to(payload)
     assert dest.is_file(), dest
@@ -39,12 +45,13 @@ if os.environ.get('MSI_TEST_UPGRADE') == '1':
     previous_product = next(row.split('\t')[1] for row in properties.splitlines() if row.startswith('ProductCode\t'))
     result = subprocess.run(['wine', 'reg', 'query', 'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\' + previous_product], capture_output=True, text=True, timeout=30)
     assert result.returncode != 0, 'Registrazione vecchio installer non rimossa'
-python = r'C:\Program Files\Fieldbus Toolkit\runtime\python.exe'
+executable = r'C:\Program Files\Fieldbus Toolkit\Fieldbus-Toolkit.exe'
 # Removing the shortcut and repairing must restore it for every user.
 public_link.unlink()
 wine('msiexec', '/i', msi, '/qn', 'REINSTALL=ALL', 'REINSTALLMODE=amus')
 assert public_link.is_file(), 'Riparazione non ricrea il collegamento desktop'
-result = wine(python, r'C:\Program Files\Fieldbus Toolkit\app\launcher.py', '--self-test')
+result = wine(executable, '--self-test')
+assert wine(executable, '--version').stdout.strip() == __version__
 assert 'self-test OK' in result.stdout, result.stdout
 
 listener = socket.socket()
@@ -65,11 +72,11 @@ thread.start()
 try:
     config = dict(driver='modbus-generic', transport='tcp', host='127.0.0.1',
                   port=listener.getsockname()[1], units='7', registers='10:3', timeout_ms=1000)
-    result = wine(python, '-m', 'fieldbus_toolkit.worker', input=json.dumps(config) + '\n')
+    result = wine(executable, '--worker', input=json.dumps(config))
     events = [json.loads(line) for line in result.stdout.splitlines()]
     rows = [e for e in events if e['kind'] == 'result']
     assert len(rows) == 1 and not rows[0]['error'], events
-    assert [r['value'] for r in rows[0]['values']] == [10, 11, 12], rows
+    assert [r['value'] for r in rows[0]['registers']] == [10, 11, 12], rows
     assert frames[0][6:8] == bytes([7,3]), frames
 finally:
     thread.join(12)
@@ -78,4 +85,4 @@ wine('msiexec', '/x', msi, '/qn', '/L*v', r'Z:\work\build\msi-uninstall.log')
 assert not (install / 'Fieldbus-Toolkit.exe').exists(), 'Eseguibile non rimosso'
 assert not any(link.exists() for link in links), 'Collegamento non rimosso'
 assert not any((install / p.relative_to(payload)).exists() for p in files), 'File del pacchetto non rimossi'
-print(f'MSI OK: installazione, {len(files)} hash, menu Start e desktop, self-test, lettura Modbus TCP, disinstallazione; upgrade=' + os.environ.get('MSI_TEST_UPGRADE', '0'))
+print(f'MSI OK: installazione, {len(files)} file senza residui e hash, menu Start e desktop, self-test, lettura Modbus TCP, disinstallazione; upgrade=' + os.environ.get('MSI_TEST_UPGRADE', '0'))

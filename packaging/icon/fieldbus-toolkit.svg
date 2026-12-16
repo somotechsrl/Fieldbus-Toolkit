@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Fieldbus Toolkit</title>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#173d49"/>
+  <!-- RS485 differential pair: A and its mirrored B line -->
+  <path d="M36 108 H76 V68 H124 V108 H164 V68 H220" fill="none" stroke="#4fc3b1" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M36 148 H76 V188 H124 V148 H164 V188 H220" fill="none" stroke="#d2ede6" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
