@@ -69,6 +69,19 @@ pub fn serve(open_browser: bool, port: u16, store: Store) -> Result<()> {
     Ok(())
 }
 
+/// The installed user manual: next to the executable (Windows, ZIP) or in the
+/// package documentation folder (Linux).
+fn manual() -> Body {
+    const NAME: &str = "Manuale-Fieldbus-Toolkit.html";
+    let mut places: Vec<std::path::PathBuf> = std::env::current_exe().ok()
+        .and_then(|path| path.parent().map(|folder| folder.join(NAME))).into_iter().collect();
+    places.push(std::path::Path::new("/usr/share/doc/fieldbus-toolkit").join(NAME));
+    match places.iter().find_map(|path| std::fs::read(path).ok()) {
+        Some(bytes) => Body::text("text/html", bytes),
+        None => Body::error(404, "Manuale non installato"),
+    }
+}
+
 fn open_url(url: &str) -> Result<()> {
     #[cfg(windows)]
     let mut command = {
@@ -118,6 +131,7 @@ impl App {
                 "/app.js" => return Ok(Body::text("text/javascript", include_str!("../fieldbus_toolkit/web/app.js"))),
                 "/style.css" => return Ok(Body::text("text/css", include_str!("../fieldbus_toolkit/web/style.css"))),
                 "/studiorizzi-logo.png" => return Ok(Body::text("image/png", &include_bytes!("../fieldbus_toolkit/web/studiorizzi-logo.png")[..])),
+                "/manuale" => return Ok(manual()),
                 "/favicon.svg" => return Ok(Body::text("image/svg+xml", include_str!("../packaging/icon/fieldbus-toolkit.svg"))),
                 _ => (),
             }

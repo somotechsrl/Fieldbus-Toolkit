@@ -171,3 +171,11 @@ fn modbus_maps_are_checked_imported_and_kept_across_restarts() {
     assert!(catalog["drivers"].as_array().unwrap().iter().any(|item| item["name"] == "contrel-ctt4"));
     assert_eq!(server.api("/api/maps/key", Some(json!({"key":""}))).1["key"], json!(null));
 }
+
+#[test]
+fn manual_is_served_only_when_installed() {
+    let server = Server::start();
+    let (status, body) = server.request("GET", "/manuale", None, &[]);
+    assert_eq!(status, 404, "the development build has no installed manual");
+    assert!(String::from_utf8_lossy(&body).contains("Manuale non installato"));
+}

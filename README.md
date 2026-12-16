@@ -52,6 +52,12 @@ memoria fino alla chiusura o al nuovo test. Dalla 0.1.6 l’identità degli
 adattatori è calcolata dal programma nativo: i profili seriali salvati con le
 versioni precedenti chiedono una sola volta di riselezionare l’adattatore.
 
+Il **manuale operativo** (PDF e HTML, con schermate reali) è incluso nei
+pacchetti e allegato a ogni release; il pulsante «Manuale» nella testata apre la
+copia installata. Si genera con `tools/build-manual.py` dalla sorgente
+`docs/manuale/manuale.html`, avviando il programma contro un simulatore Modbus
+TCP locale (immagine `nowireos-playwright:local`, senza rete).
+
 ## Protocolli
 
 - Le 61 mappe Modbus eseguibili del catalogo incluso, più configurazione
