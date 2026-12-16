@@ -19,5 +19,8 @@
     "yasdi-src.zip": "38b77b96f892d5e81e337ae97b77e8041e3ad58b8aed320fd6badd76c6c96c85",
     "yasdi_reader.c": "6b8a5b43cfcf6073afd47431d5abf2bfa2a32d4f69e5c5f065d0da15874b4346"
   },
-  "note": "vendor/fieldbus-core is a Rust port of modbus.py, legacy.py and the register windows/area reading of driver_engine.py at this commit; tables.rs is generated, catalog and YASDI sources are copied. No NoWireOS runtime, service or configuration dependency."
+  "excluded_extensions": [
+    "higeco-gwc"
+  ],
+  "note": "vendor/fieldbus-core is a Rust port of modbus.py, legacy.py and the register windows/area reading of driver_engine.py at this commit; tables.rs is generated, YASDI sources are copied, the catalog is copied without the extensions listed in excluded_extensions (sha256 is of the source). No NoWireOS runtime, service or configuration dependency."
 }

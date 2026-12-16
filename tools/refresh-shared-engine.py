@@ -7,6 +7,10 @@ driver_engine.py). This tool copies the catalog and YASDI sources, generates
 the protocol tables and records the commit and SHA-256 of every source used.
 It never modifies the NoWireOS-U checkout: files are read with `git show`.
 
+Maps whose decoder needs a layout written in code (`modbus.decoder.layout`,
+e.g. Higeco GWC) are extensions, not plain maps: they are left out of the
+Toolkit catalog until extensions are designed, and listed in the provenance.
+
 After a refresh, compare the parsers in vendor/fieldbus-core with the reference
 sources at the new commit before releasing: only the tables are generated.
 """
@@ -51,6 +55,21 @@ def tables(legacy):
     return '\n'.join(lines) + '\n'
 
 
+def extension(driver):
+    """A map that needs engine code (a decoder layout) rather than data only."""
+    return bool(((driver.get('modbus') or {}).get('decoder') or {}).get('layout'))
+
+
+def toolkit_catalog(data):
+    """The shared catalog without extensions; counts follow the kept drivers."""
+    catalog = json.loads(data)
+    excluded = [driver['name'] for driver in catalog['drivers'] if extension(driver)]
+    catalog['drivers'] = [driver for driver in catalog['drivers'] if not extension(driver)]
+    catalog['driver_count'] = len(catalog['drivers'])
+    catalog['modbus_map_count'] = sum(driver.get('kind') == 'modbus' for driver in catalog['drivers'])
+    return (json.dumps(catalog, indent=2, ensure_ascii=False) + '\n').encode(), excluded
+
+
 def github(source):
     """HTTPS address of the checkout's GitHub origin, if it has one."""
     try:
@@ -70,9 +89,12 @@ def main():
     commit = subprocess.check_output(['git', '-C', str(options.source), 'rev-parse', '--verify',
                                       options.commit + '^{commit}'], text=True).strip()
     digests = {}
+    excluded = []
     for name, (path, destination) in SOURCES.items():
         data = subprocess.check_output(['git', '-C', str(options.source), 'show', f'{commit}:{path}'])
         digests[name] = hashlib.sha256(data).hexdigest()
+        if name == 'driver_catalog.json':
+            data, excluded = toolkit_catalog(data)
         if destination:
             (ROOT / destination).write_bytes(data)
         if name == 'legacy.py':
@@ -86,9 +108,11 @@ def main():
         'files': {name: f'{repository}/blob/{commit}/{path}' if repository else path
                   for name, (path, _) in SOURCES.items()},
         'sha256': digests,
+        'excluded_extensions': excluded,
         'note': ('vendor/fieldbus-core is a Rust port of modbus.py, legacy.py and the register '
                  'windows/area reading of driver_engine.py at this commit; '
-                 'tables.rs is generated, catalog and YASDI sources are copied. '
+                 'tables.rs is generated, YASDI sources are copied, the catalog is copied without '
+                 'the extensions listed in excluded_extensions (sha256 is of the source). '
                  'No NoWireOS runtime, service or configuration dependency.'),
     }
     (ROOT / 'vendor/provenance.json').write_text(json.dumps(provenance, indent=2) + '\n')

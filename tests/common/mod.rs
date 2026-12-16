@@ -215,11 +215,6 @@ impl Drop for Server {
 
 /// A Modbus TCP device answering every request on one connection, or staying silent.
 pub fn tcp_device(silent: bool) -> (u16, JoinHandle<Vec<Vec<u8>>>) {
-    tcp_area(silent, u16::MAX)
-}
-
-/// TCP device whose readable area ends at `end`: later registers raise exception 2.
-pub fn tcp_area(silent: bool, end: u16) -> (u16, JoinHandle<Vec<Vec<u8>>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let thread = thread::spawn(move || {
@@ -235,11 +230,7 @@ pub fn tcp_area(silent: bool, end: u16) -> (u16, JoinHandle<Vec<Vec<u8>>>) {
             }
             let address = u16::from_be_bytes([header[8], header[9]]);
             let count = u16::from_be_bytes([header[10], header[11]]);
-            let body = if u32::from(address) + u32::from(count) > u32::from(end) {
-                vec![header[6], header[7] | 0x80, 2]
-            } else {
-                modbus_body(header[6], header[7], address, count)
-            };
+            let body = modbus_body(header[6], header[7], address, count);
             let mut reply = header[..4].to_vec();
             reply.extend((body.len() as u16).to_be_bytes());
             reply.extend(body);

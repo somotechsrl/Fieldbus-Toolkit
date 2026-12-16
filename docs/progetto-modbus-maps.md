@@ -53,8 +53,11 @@ separato che contiene solo README e release, come già per il Toolkit
   ogni mappa; GitHub Actions su ogni pull request.
 - Le mappe Solis/SolaX/SMA oggi negli import di IOTGate vengono migrate qui.
 - Ogni mappa dichiara le **capacità del motore** richieste (per esempio
-  `layout:higeco-gwc`, `extent:auto`): un consumatore che non le ha la ignora
-  e la segnala, invece di leggerla in modo errato.
+  `extent:auto`): un consumatore che non le ha la ignora e la segnala, invece
+  di leggerla in modo errato.
+- Le mappe che richiedono codice dedicato (decoder a layout come Higeco GWC)
+  sono **estensioni**: per ora restano fuori dal pacchetto dati; il loro
+  modello (moduli, distribuzione, firma) è da definire.
 
 ### 2. Pacchetto dati
 
@@ -101,7 +104,7 @@ ricompilazione dei tre progetti.
 
 ## Migrazione
 
-1. Creare Modbus-Maps importando la sorgente attuale (62 mappe) con la storia
+1. Creare Modbus-Maps importando la sorgente attuale (61 mappe, senza estensioni) con la storia
    di provenienza; validatore e CI.
 2. Ripubblicare subito il pacchetto attuale (oggi fermo a 60 mappe).
 3. IOTGate: lettura delle release firmate, import automatico dei decoder,
@@ -119,3 +122,6 @@ ricompilazione dei tre progetti.
 - Gestione e custodia della chiave di firma.
 - Aggiornamento dei dispositivi: solo manuale o anche pianificato.
 - PVPortal, che oggi riceve gli stessi profili decoder, resta fuori ambito.
+- Estensioni (decoder a layout, oggi Higeco GWC): come descriverle,
+  distribuirle e caricarle nei tre progetti. Fino ad allora sono escluse dal
+  Toolkit e dal pacchetto dati.

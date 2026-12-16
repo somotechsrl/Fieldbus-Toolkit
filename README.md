@@ -54,17 +54,20 @@ versioni precedenti chiedono una sola volta di riselezionare l’adattatore.
 
 ## Protocolli
 
-- Le 62 mappe Modbus eseguibili del catalogo incluso, più configurazione
+- Le 61 mappe Modbus eseguibili del catalogo incluso, più configurazione
   generica. RTU e ASCII su seriale; TCP solo verso l'IP impostato dall'operatore.
   Funzioni di lettura 01/02/03/04. Registri a base zero, blocchi
   `indirizzo:quantità`: come nel motore condiviso, i blocchi oltre 125 elementi
   sono letti in finestre consecutive da 125 e quelli adiacenti vengono uniti
   finché stanno in una richiesta. Nessuna funzione di scrittura.
-- Aree a estensione automatica (`extent: auto`, per esempio il gateway Higeco
-  GWC): la mappa è un limite superiore; la prima eccezione 2 (indirizzo non
+- Aree a estensione automatica (`extent: auto`): la mappa è un limite superiore; la prima eccezione 2 (indirizzo non
   valido) segna la fine dell'area, individuata per bisezione, e la parte leggibile
   viene mostrata come registri grezzi. Le altre eccezioni restano errori e non
   vengono ritentate inutilmente quando il dispositivo risponde con eccezione 2.
+- Le mappe che richiedono un decoder scritto nel codice (`modbus.decoder.layout`,
+  oggi il gateway Higeco GWC) sono considerate estensioni e restano fuori dal
+  catalogo del Toolkit finché le estensioni non saranno definite; lo strumento
+  di refresh le esclude e le elenca in `vendor/provenance.json`.
 - Aurora proprietario, 8N1: stato, misure DSP, energia e identificazione, con
   recupero di eco/rumore/CRC e ritentativi. I dati parziali restano consultabili.
 - Refusol USS su seriale, 8E1, indirizzi 0–31, usando la mappa condivisa esistente.

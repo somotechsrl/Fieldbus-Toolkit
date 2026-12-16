@@ -186,16 +186,15 @@ mod tests {
     }
 
     #[test]
-    fn device_areas_are_split_into_request_windows() {
-        let mut data = json!({"driver":"higeco-gwc","transport":"tcp","host":"127.0.0.1"});
-        let config = Config::parse(&data, true).unwrap();
-        assert!(config.auto_extent());
-        assert_eq!(config.register_blocks(true).unwrap().len(), 16);
-        data["driver"] = json!("modbus-generic");
-        data["registers"] = json!("0:126");
+    fn long_blocks_are_split_and_extensions_are_not_offered() {
+        let mut data = json!({"driver":"modbus-generic","transport":"tcp","host":"127.0.0.1","registers":"0:126"});
         let config = Config::parse(&data, true).unwrap();
         assert!(!config.auto_extent());
         assert_eq!(config.register_blocks(true).unwrap(), [Block { address: 0, count: 125 }, Block { address: 125, count: 1 }]);
+        // Maps whose decoder needs a layout in code are extensions, left out of the catalog.
+        assert!(CATALOG.iter().all(|driver| driver["modbus"]["decoder"]["layout"].is_null()));
+        data["driver"] = json!("higeco-gwc");
+        assert!(Config::parse(&data, true).is_err());
     }
 
     #[test]
