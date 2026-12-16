@@ -117,8 +117,10 @@ ricompilazione dei tre progetti.
 
 ## Migrazione
 
-1. Creare Modbus-Maps importando la sorgente attuale (61 mappe, senza estensioni) con la storia
-   di provenienza; validatore e CI.
+1. **Fatto il 16 dicembre 2026:** repository pubblico https://github.com/somotechsrl/Modbus-Maps
+   (checkout `PlatformIO/Modbus-Maps`), 81 mappe da NoWireOS-U, IOTGate, PVPortal e proposta
+   Contrel con provenienza e validatore; prima release `v2026.12.16` (80 mappe, versione
+   `6a862172e97b803a`), verificata e importata dal Toolkit 0.1.9 su GitHub reale. CI da aggiungere.
 2. Ripubblicare subito il pacchetto attuale (oggi fermo a 60 mappe).
 3. IOTGate: lettura delle release pubbliche, import automatico dei decoder,
    migrazione delle mappe Solis/SolaX/SMA.
