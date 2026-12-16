@@ -1,0 +1,5 @@
+FROM python:3.11-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends wine wine64 gcc-mingw-w64-x86-64 cmake make unzip && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir pyserial==3.5 pymodbus==3.11.1
+ENV WINEDEBUG=-all WINEARCH=win64 WINEPREFIX=/tmp/fieldbus-wine
+WORKDIR /work

@@ -1,0 +1,11 @@
+**
+!Cargo.toml
+!Cargo.lock
+!build.rs
+!src/
+!src/main.rs
+!vendor/
+!vendor/fieldbus-core/
+!vendor/fieldbus-core/**
+!packaging/
+!packaging/Dockerfile.rust

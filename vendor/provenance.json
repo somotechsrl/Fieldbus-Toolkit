@@ -1,0 +1,9 @@
+{
+  "source_project": "NoWireOS-U",
+  "commit": "125df821e34ea71e58b55b6b410dc568165a7910",
+  "sha256": {
+    "modbus.py": "a0bcbdd2a996119a61e6ad29d82ca86158fb8dec4b98d8ecd8a6fc3272847e47",
+    "legacy.py": "b9785ac1b291def4cd3645ca496278f6c40ace0508edda251f03b34fe52487bd"
+  },
+  "note": "Shared low-level readers only; no NoWireOS runtime/service/configuration dependency."
+}

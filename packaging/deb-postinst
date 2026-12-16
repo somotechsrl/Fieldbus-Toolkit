@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ] && command -v udevadm >/dev/null 2>&1; then
+    # Offline installations have no running udev daemon; the rules apply at boot.
+    if udevadm control --reload-rules; then
+        udevadm trigger --action=change --subsystem-match=tty --sysname-match='ttyUSB*' --sysname-match='ttyACM*'
+        udevadm settle --timeout=10
+    fi
+fi

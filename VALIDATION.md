@@ -1,0 +1,41 @@
+# Collaudo Fieldbus Toolkit 0.1.2
+
+Pacchetti per Linux amd64 e Windows x64, preparati in container isolati.
+
+- 14 test automatici: configurazione, mappe, profili SQLite e integrità referenziale, identità adattatore, Aurora, Modbus RTU/ASCII/TCP, Refusol, timeout e arresto.
+- 4 test seriali ripetuti con il worker Linux distribuito nel pacchetto.
+- Applicazione Linux compilata: enumerazione di una porta simulata, controllo identità, lettura RTU su tre indirizzi e due blocchi, chiusura pulita.
+- Interfaccia verificata in Chromium a 1440 e 390 pixel: allineamento, barra di stato stabile, paginazione, dettagli accessibili, autorizzazione locale e ricaricamento pagina.
+- Runtime Windows x64 verificato con Wine: catalogo, SQLite, enumerazione, API locale, lettura TCP da worker Windows, timeout del processo bloccato e chiusura della connessione.
+- Installer MSI x64 verificato in un container Wine separato: installazione in Program Files, corrispondenza SHA-256 dei 192 file, collegamento nel menu Start, self-test, lettura Modbus TCP simulata e disinstallazione di file e collegamento.
+- MSI 0.1.1: aggiunto il collegamento desktop, verificato con installazione pulita, aggiornamento da MSI 0.1.0 (rimozione della precedente registrazione) e disinstallazione di entrambi i collegamenti. Il runtime applicativo resta 0.1.0. Firma digitale non disponibile: gli avvisi di sicurezza Windows non sono stati eliminati né verificati tramite Wine.
+- MSI 0.1.2: destinazione esplicita sul desktop pubblico mediante API Windows; interfaccia MSI nativa con conferma finale. Verificati in Wine con display virtuale annullamento, installazione, conferma effettiva, ripristino del collegamento cancellato alla reinstallazione e rimozione. Verificato aggiornamento da 0.1.1.
+- Dalla 0.1.2 programma e installer leggono una sola versione. Preparazione release con incremento automatico; le build individuali conservano la versione corrente.
+- Helper nativi YASDI compilati per Linux e Windows; caricamento verificato. Su Linux verificato anche il rilascio della porta dopo timeout.
+
+Le prove usano pseudo-terminali e simulatori locali: non certificano la comunicazione con ogni modello e firmware del catalogo. Il collaudo con adattatore USB/RS485 fisico e inverter reale resta da eseguire su entrambe le piattaforme. Wine non sostituisce un collaudo su Windows fisico. Nessuna operazione su router, VPN o impianti remoti.
+
+Il launcher Windows non è firmato digitalmente. Distribuire l’intera cartella estratta, compreso il runtime.
+
+## Aggiornamento 0.1.3 — 2 dicembre 2026
+
+- Aggiunto filtro Azienda ricavato dal catalogo, con Tutte le aziende; conserva driver e parametri quando compatibili e si riallinea caricando un profilo.
+- Configurazione e Risultati affiancati e della stessa altezza su desktop; pannelli impilati su mobile. Barra di stato condivisa sotto i pannelli e Traccia comunicazione a tutta larghezza.
+- Campi di configurazione raggruppati, numerici compatti, parametri seriali su una riga desktop. Indicazioni accessibili per intervalli e liste Unit/Slave.
+- 16 test automatici superati in container; verifiche Chromium a 1440 e 390 pixel superate sia dalle sorgenti sia dal binario Linux distribuito. Controllati tutti i filtri azienda, conservazione parametri, caricamento profilo con filtro diverso, normalizzazione di 1-5,6,7,8, altezze desktop, layout mobile e barra di stato stabile.
+- Pacchetti DEB, ZIP Windows e MSI generati con tools/release.py, versione unica 0.1.3 e checksum in build/release-0.1.3/SHA256SUMS.
+
+## Aggiornamento 0.1.4 — 2 dicembre 2026
+
+- Popup diagnostico con Unit/Slave, driver, collegamento e trasporto del test effettivamente eseguito.
+- Errori identici raggruppati dal worker con tutti i blocchi di registri coinvolti; riconoscimento del diniego di accesso e indicazioni sui permessi. Nessuna modifica automatica ai permessi della porta.
+- Dettaglio tecnico e messaggio originale integrale in sezioni espandibili. Componente di apertura condiviso per informazioni, parametri e diagnostica; testo inserito come testo DOM.
+- 18 test automatici superati in container. Chromium desktop/mobile: raggruppamento, dettagli completi, assenza di overflow, apertura da tastiera, Escape e pulizia del contenuto passando tra diversi popup.
+
+## Aggiornamento 0.1.5 — 2 dicembre 2026
+
+- DEB con regola udev generale per adattatori USB `ttyUSB*` e `ttyACM*`: accesso gestito da systemd-logind per la sessione desktop locale attiva, senza vincoli di marca o modello. Ricaricamento delle regole e applicazione alle porte presenti durante la configurazione; installazioni offline rinviano l'applicazione all'avvio.
+- Documentazione e diagnostica aggiornate: distinti accesso desktop automatico e permessi effettivi per sessioni SSH/senza desktop. La regola opera anche a riconnessione USB e cambio sessione; non è stato eseguito un logout forzato dell'utente per il collaudo.
+- 18 test automatici superati in container. Verificati dal DEB estratto regola distribuita, hook con udev disponibile/offline, aggiornamento e rimozione, self-test del binario. Lettura RTU simulata dal binario distribuito su tre unità e due blocchi; interfaccia Chromium a 1440 e 390 pixel superata.
+- MSI: aggiornamento da 0.1.4, corrispondenza di 193 hash, menu Start e desktop pubblico, riparazione, self-test, lettura Modbus TCP simulata e disinstallazione verificati con Wine in container.
+- Installazione locale aggiornata a 0.1.5; regola validata con udevadm e permessi lettura/scrittura verificati sulle due porte presenti senza aprire gli adattatori o interrogare impianti. Pacchetti DEB, MSI e ZIP Windows con checksum in `build/release-0.1.5/SHA256SUMS`.

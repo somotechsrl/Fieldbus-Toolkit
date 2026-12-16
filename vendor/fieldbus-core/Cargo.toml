@@ -1,0 +1,11 @@
+[package]
+name = "fieldbus-core"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+hex = "0.4"
+serialport = { version = "4.7", default-features = false, features = ["usbportinfo-interface"] }
+serde_json = { version = "1", features = ["preserve_order"] }

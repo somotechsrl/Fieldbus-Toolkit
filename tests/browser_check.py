@@ -1,0 +1,79 @@
+import json,os,pathlib,re,subprocess,sys,time
+from playwright.sync_api import sync_playwright,expect
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+command=[os.environ['TOOLKIT_BINARY']] if 'TOOLKIT_BINARY' in os.environ else [sys.executable,'launcher.py']
+process=subprocess.Popen(command+['--no-browser'],cwd=ROOT,stdout=subprocess.PIPE,text=True)
+try:
+ line=process.stdout.readline().strip();assert line.startswith('READY '),line
+ url=line[6:];base,token=url.split('/#');base+='/'
+ with sync_playwright() as p:
+  browser=p.chromium.launch(headless=True,args=['--no-sandbox'])
+  for width,height in [(1440,1000),(390,844)]:
+   context=browser.new_context(viewport={'width':width,'height':height});page=context.new_page();errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
+   page.goto(url);expect(page.locator('#driver')).to_have_value('aurora-proprietary');page.wait_for_timeout(300)
+   page.reload();expect(page.locator('#driver')).to_have_value('aurora-proprietary');assert page.locator('#driver option').count()>=60
+   firms=page.locator('#firm option').evaluate_all('(options)=>options.map(o=>o.value).filter(Boolean)')
+   assert len(firms)==len(set(firms)) and len(firms)>1
+   for firm in firms:
+    page.locator('#firm').select_option(firm)
+    assert page.locator('#driver option').count()>0
+    assert page.evaluate("drivers.filter(d=>d.firm===$('firm').value).map(d=>d.name)")==page.locator('#driver option').evaluate_all('(options)=>options.map(o=>o.value)')
+   page.locator('#firm').select_option('')
+   page.locator('#driver').select_option('aurora-proprietary');page.locator('#baudrate').select_option('38400')
+   aurora_firm=page.evaluate("drivers.find(d=>d.name==='aurora-proprietary').firm")
+   page.locator('#firm').select_option(aurora_firm)
+   expect(page.locator('#driver')).to_have_value('aurora-proprietary');expect(page.locator('#baudrate')).to_have_value('38400')
+   page.locator('#firm').select_option('');expect(page.locator('#baudrate')).to_have_value('38400')
+   config_box=page.locator('#configCard').bounding_box();result_box=page.locator('#resultsCard').bounding_box();trace_box=page.locator('#traceCard').bounding_box()
+   if width>1000:
+    assert config_box['height']==result_box['height'] and config_box['y']==result_box['y'] and config_box['x']+config_box['width']<result_box['x']
+   else:
+    assert result_box['y']>=config_box['y']+config_box['height']
+   assert trace_box['y']>=max(config_box['y']+config_box['height'],result_box['y']+result_box['height'])
+   assert page.evaluate('document.documentElement.scrollWidth')<=width
+   before=page.locator('#status').bounding_box();results=page.locator('#results').bounding_box()
+   page.evaluate("status('Errore di test molto lungo: '.repeat(200),'error')")
+   assert page.locator('#status').bounding_box()==before
+   assert page.locator('#results').bounding_box()==results
+   assert page.locator('#status').evaluate('(e)=>e.scrollHeight>e.clientHeight')
+   page.locator('.info').first.click();box=page.locator('.info').first.bounding_box();assert box['width']==box['height']==22;expect(page.locator('#help')).to_be_visible();page.locator('#closeHelp').click()
+   page.locator('#driver').select_option('modbus-generic');page.locator('#transport').select_option('tcp');page.locator('#host').fill('127.0.0.1');page.locator('#units').fill('1-5,6,7,8');page.locator('#profileName').fill('Banco '+str(width));page.locator('#save').click();expect(page.locator('#status')).to_have_text('Profilo salvato');page.wait_for_timeout(700);expect(page.locator('#status')).to_have_text('Profilo salvato')
+   saved_profile=page.locator('#profiles').input_value()
+   page.locator('#firm').select_option(aurora_firm)
+   page.locator('#profiles').select_option('');page.locator('#profiles').select_option(saved_profile)
+   expect(page.locator('#driver')).to_have_value('modbus-generic');expect(page.locator('#firm')).to_have_value('Generico')
+   expect(page.locator('#transport')).to_have_value('tcp');expect(page.locator('#units')).to_have_value('1,2,3,4,5,6,7,8')
+   assert page.evaluate('document.documentElement.scrollWidth')<=width
+   page.screenshot(path=str(ROOT/'build'/f'ui-{width}.png'),full_page=True)
+   page.evaluate("records=[{unit:1,values:Array.from({length:45},(_,i)=>({field:'Registro '+i,value:i,unit:'V'})),error:'Dettaglio errore esteso '.repeat(200)}];render()")
+   expect(page.locator('#results tr')).to_have_count(20);page.locator('#next').click();expect(page.locator('#page')).to_have_text('Pagina 2 di 3')
+   button=page.locator('#results .info').first;box=button.bounding_box();assert box['width']==box['height']==22;button.click();expect(page.locator('#help')).to_be_visible();page.locator('#closeHelp').click()
+   assert page.locator('#results tr').first.bounding_box()['height']<=40
+   message="Connessione Modbus fallita: [Errno 13] Permission denied: '/dev/serial/by-id/usb-FTDI_FT4232H_Device_TEST-if03-port0'"
+   diagnostic={'code':'permission','title':'Accesso alla porta negato','hint':'Verifica i permessi sulla porta seriale e il gruppo dialout.','message':message,'blocks':[{'address':768,'count':90},{'address':512,'count':8},{'address':528,'count':5}]}
+   original='; '.join(f"Registro {b['address']}, quantità {b['count']}: {message}" for b in diagnostic['blocks'])
+   page.evaluate("data=>{testConfig={driver:'modbus-generic',transport:'rtu',device:'/dev/serial/by-id/usb-FTDI_FT4232H_Device_TEST-if03-port0'};showDiagnostic(data)}",{'unit':1,'error':original,'diagnostics':[diagnostic]})
+   expect(page.locator('#helpTitle')).to_have_text('Dettagli della lettura')
+   expect(page.locator('.diagnostic-issue h3')).to_have_text('Accesso alla porta negato')
+   expect(page.locator('.diagnostic-blocks li')).to_have_count(3)
+   expect(page.locator('.diagnostic-context')).to_contain_text('Unit / Slave')
+   expect(page.locator('#help .diagnostic-raw').first).not_to_be_visible()
+   assert page.locator('#help').evaluate('(e)=>e.scrollWidth<=e.clientWidth')
+   page.screenshot(path=str(ROOT/'build'/f'diagnostic-{width}.png'),full_page=True)
+   page.get_by_text('Dettaglio tecnico',exact=True).click()
+   expect(page.locator('#help .diagnostic-raw').first).to_have_text(message)
+   page.get_by_text('Messaggio originale completo',exact=True).click()
+   expect(page.locator('#help .diagnostic-raw').last).to_have_text(original)
+   page.locator('#closeHelp').click()
+   page.locator('.info').first.focus();page.keyboard.press('Enter')
+   expect(page.locator('#helpTitle')).to_have_text('Informazioni')
+   expect(page.locator('.diagnostic-context')).to_have_count(0)
+   page.keyboard.press('Escape');expect(page.locator('#help')).not_to_be_visible()
+   assert not errors,errors
+   # Per-launch token and Origin checks apply even to local malicious pages.
+   denied=context.request.post(base+'api/stop',data={},headers={'X-Toolkit-Token':'wrong'});assert denied.status==403
+   denied=context.request.post(base+'api/stop',data={},headers={'X-Toolkit-Token':token,'Origin':'http://evil.example'});assert denied.status==403
+   context.close();print('Browser validation passed:',width,flush=True)
+  browser.close()
+finally:
+ process.terminate();process.wait(timeout=5)

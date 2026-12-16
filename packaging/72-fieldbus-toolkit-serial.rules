@@ -1,0 +1,3 @@
+# USB serial adapters: grant access to the active local desktop session.
+# Applied before 73-seat-late.rules so systemd-logind manages device ACLs.
+SUBSYSTEM=="tty", SUBSYSTEMS=="usb", KERNEL=="ttyUSB[0-9]*|ttyACM[0-9]*", TAG+="uaccess"

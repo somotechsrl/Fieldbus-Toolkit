@@ -1,0 +1,9 @@
+build/
+__pycache__/
+*.pyc
+*.sqlite*
+.pytest_cache/
+.venv/
+/target/
+dist/
+vendor/python-embedded-amd64.zip

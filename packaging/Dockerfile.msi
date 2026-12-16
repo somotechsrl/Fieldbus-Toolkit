@@ -1,0 +1,3 @@
+FROM fieldbus-toolkit:windows-build
+RUN apt-get update && apt-get install -y --no-install-recommends wixl msitools xvfb xauth xdotool imagemagick && rm -rf /var/lib/apt/lists/*
+WORKDIR /work

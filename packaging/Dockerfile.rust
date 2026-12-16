@@ -1,0 +1,12 @@
+FROM rust:1.85-bookworm AS linux
+RUN apt-get update && apt-get install -y --no-install-recommends cmake unzip dpkg-dev python3 && rm -rf /var/lib/apt/lists/*
+WORKDIR /work
+COPY Cargo.toml Cargo.lock build.rs ./
+COPY src/main.rs src/main.rs
+COPY vendor/fieldbus-core vendor/fieldbus-core
+RUN cargo fetch --locked
+
+FROM linux AS windows
+RUN apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 wine wine64 wixl msitools xvfb xauth xdotool imagemagick && rm -rf /var/lib/apt/lists/*
+RUN rustup target add x86_64-pc-windows-gnu
+ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc WINEDEBUG=-all WINEARCH=win64 WINEPREFIX=/tmp/fieldbus-wine
