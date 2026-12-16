@@ -117,3 +117,10 @@ lingua si aggiunge con un file per catalogo, senza modificare il codice.
 - `browser_check` superato a 1440 e 390 px, anche con l'interfaccia in inglese.
 - Manuali IT ed EN (HTML e PDF) generati con schermate reali nella rispettiva
   lingua; stesse 161 chiavi e stessi segnaposto nei due cataloghi.
+
+## Release 0.1.10 — 16 dicembre 2026
+
+Interfaccia e manuale in italiano e inglese. Build con `tools/release.py`
+(58 test, manuali IT/EN, DEB, ZIP, MSI), `deb_check`, `deb_usb_check`,
+`windows_check`, `msi_check` (anche aggiornamento) superati; installazione
+locale 0.1.10 con self-test OK.
