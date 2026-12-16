@@ -28,12 +28,16 @@ try:
    page.locator('#firm').select_option(aurora_firm)
    expect(page.locator('#driver')).to_have_value('aurora-proprietary');expect(page.locator('#baudrate')).to_have_value('38400')
    page.locator('#firm').select_option('');expect(page.locator('#baudrate')).to_have_value('38400')
-   config_box=page.locator('#configCard').bounding_box();result_box=page.locator('#resultsCard').bounding_box();trace_box=page.locator('#traceCard').bounding_box()
+   config_box=page.locator('#configCard').bounding_box();result_box=page.locator('#resultsCard').bounding_box()
    if width>1000:
     assert config_box['height']==result_box['height'] and config_box['y']==result_box['y'] and config_box['x']+config_box['width']<result_box['x']
    else:
     assert result_box['y']>=config_box['y']+config_box['height']
-   assert trace_box['y']>=max(config_box['y']+config_box['height'],result_box['y']+result_box['height'])
+   assert page.locator('#traceCard').count()==0 and not page.locator('#trace').is_visible()
+   before_trace=page.locator('#resultsCard').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}');page.locator('#showTrace').click();expect(page.locator('#traceDialog')).to_be_visible();trace_dialog=page.locator('#traceDialog').bounding_box()
+   assert trace_dialog['width']<=width and trace_dialog['x']>=0 and page.locator('#trace').bounding_box()['height']>=200
+   page.screenshot(path=str(ROOT/'build'/f'trace-{width}.png'))
+   page.locator('#closeTrace').click();expect(page.locator('#traceDialog')).not_to_be_visible();assert page.locator('#resultsCard').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}')==before_trace
    assert page.evaluate('document.documentElement.scrollWidth')<=width
    before=page.locator('#status').bounding_box();results=page.locator('#results').bounding_box()
    page.evaluate("status('Errore di test molto lungo: '.repeat(200),'error')")
