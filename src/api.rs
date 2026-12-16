@@ -181,13 +181,8 @@ impl App {
                     self.store.delete(id)?;
                     Body::json(json!({"ok":true}))
                 }
-                "/api/maps/key" => {
-                    catalog::save_key(&self.store.key_file(), data["key"].as_str().context("Chiave di accesso non valida")?)?;
-                    Body::json(self.maps())
-                }
                 "/api/maps/check" => {
-                    let (key, _) = catalog::key(&self.store.key_file()).context("Configurare la chiave di accesso alle mappe Modbus")?;
-                    let bundle = catalog::fetch(&key)?;
+                    let bundle = catalog::fetch()?;
                     let changes = catalog::compare(&catalog::maps(&catalog::current()), &bundle.maps);
                     let remote = json!({"version":bundle.version,"tag":bundle.tag,"url":bundle.url,"published_at":bundle.published_at,
                         "maps":bundle.maps.len(),"extensions":bundle.extensions});
@@ -220,10 +215,10 @@ impl App {
         }
     }
 
-    /// Origin of the active Modbus maps and whether an access key is configured (never the key).
+    /// Origin of the active Modbus maps.
     fn maps(&self) -> Value {
         let catalog = catalog::current();
-        json!({"active":catalog.info,"key":catalog::key(&self.store.key_file()).map(|(_, origin)| origin),
+        json!({"active":catalog.info,
             "repository":catalog::REPOSITORY_NAME,"embedded":catalog::maps(&catalog::embedded()).len()})
     }
 

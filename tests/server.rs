@@ -91,8 +91,8 @@ fn shutdown_stops_the_process() {
     }
 }
 
-/// A private GitHub repository with one release of the Modbus map bundle.
-fn github(key: &'static str, maps: serde_json::Value) -> String {
+/// A public GitHub repository with one release of the Modbus map bundle.
+fn github(maps: serde_json::Value) -> String {
     use sha2::{Digest, Sha256};
     let data = serde_json::to_vec(&json!({"schema_version":1,"maps":maps})).unwrap();
     let sha256 = hex::encode(Sha256::digest(&data));
@@ -101,22 +101,20 @@ fn github(key: &'static str, maps: serde_json::Value) -> String {
     let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
     let base = format!("http://{}", server.server_addr());
     let release = serde_json::to_vec(&json!({"tag_name":"v2026.12.16","html_url":"https://github.com/somotechsrl/Modbus-Maps/releases/v2026.12.16",
-        "published_at":"2026-12-16T10:00:00Z","assets":[{"name":"manifest.json","url":format!("{base}/assets/1")},
-        {"name":"catalog.json","url":format!("{base}/assets/2")}]})).unwrap();
+        "published_at":"2026-12-16T10:00:00Z","assets":[{"name":"manifest.json","browser_download_url":format!("{base}/assets/1")},
+        {"name":"catalog.json","browser_download_url":format!("{base}/assets/2")}]})).unwrap();
     thread::spawn(move || {
         for request in server.incoming_requests() {
-            let authorized = request.headers().iter().any(|header| header.field.equiv("Authorization")
-                && header.value.as_str() == format!("Bearer {key}"));
-            let body = match (authorized, request.url()) {
-                (false, _) => None,
-                (true, "/releases/latest") => Some(release.clone()),
-                (true, "/assets/1") => Some(manifest.clone()),
-                (true, "/assets/2") => Some(data.clone()),
+            assert!(!request.headers().iter().any(|header| header.field.equiv("Authorization")), "no credentials are sent");
+            let body = match request.url() {
+                "/releases/latest" => Some(release.clone()),
+                "/assets/1" => Some(manifest.clone()),
+                "/assets/2" => Some(data.clone()),
                 _ => None,
             };
             let _ = match body {
                 Some(body) => request.respond(tiny_http::Response::from_data(body)),
-                None => request.respond(tiny_http::Response::empty(if authorized { 404 } else { 401 })),
+                None => request.respond(tiny_http::Response::empty(404)),
             };
         }
     });
@@ -125,23 +123,13 @@ fn github(key: &'static str, maps: serde_json::Value) -> String {
 
 #[test]
 fn modbus_maps_are_checked_imported_and_kept_across_restarts() {
-    const KEY: &str = "github_pat_0123456789abcdefABCDEF";
     let map = |name: &str, registers: &str| json!({"name":name,"firm":"Contrel","model":name,"status":"executable",
         "modbus":{"function":3,"registers":registers}});
-    let base = github(KEY, json!([map("contrel-emm", "4096:78 4240:4"), map("contrel-prova", "0:10")]));
+    let base = github(json!([map("contrel-emm", "4096:78 4240:4"), map("contrel-prova", "0:10")]));
     let folder = tempfile::tempdir().unwrap();
     let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base)]);
     let (_, status) = server.api("/api/maps", None);
-    assert_eq!((status["active"]["source"].as_str(), &status["key"]), (Some("embedded"), &json!(null)));
-    let (code, error) = server.api("/api/maps/check", Some(json!({})));
-    assert_eq!(code, 400);
-    assert!(error["error"].as_str().unwrap().contains("chiave"), "{error}");
-    assert_eq!(server.api("/api/maps/key", Some(json!({"key":"github_pat_wrong_key_00000000"}))).0, 200);
-    let (code, error) = server.api("/api/maps/check", Some(json!({})));
-    assert!(code == 400 && error["error"].as_str().unwrap().contains("non valida"), "{error}");
-    let (code, status) = server.api("/api/maps/key", Some(json!({"key":KEY})));
-    assert_eq!((code, status["key"].as_str()), (200, Some("file")));
-    assert!(!status.to_string().contains(KEY), "the key is never sent back");
+    assert_eq!((status["active"]["source"].as_str(), status["repository"].as_str()), (Some("embedded"), Some("somotechsrl/Modbus-Maps")));
 
     let (code, check) = server.api("/api/maps/check", Some(json!({})));
     assert_eq!(code, 200, "{check}");
@@ -169,7 +157,20 @@ fn modbus_maps_are_checked_imported_and_kept_across_restarts() {
     assert_eq!(status["active"]["source"], "embedded");
     let (_, catalog) = server.api("/api/catalog", None);
     assert!(catalog["drivers"].as_array().unwrap().iter().any(|item| item["name"] == "contrel-ctt4"));
-    assert_eq!(server.api("/api/maps/key", Some(json!({"key":""}))).1["key"], json!(null));
+}
+
+#[test]
+fn missing_releases_are_reported() {
+    let folder = tempfile::tempdir().unwrap();
+    let empty = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", empty.server_addr());
+    thread::spawn(move || for request in empty.incoming_requests() {
+        let _ = request.respond(tiny_http::Response::empty(404));
+    });
+    let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base)]);
+    let (code, error) = server.api("/api/maps/check", Some(json!({})));
+    assert_eq!(code, 400);
+    assert_eq!(error["error"], "Nessuna release di mappe Modbus pubblicata su GitHub");
 }
 
 #[test]

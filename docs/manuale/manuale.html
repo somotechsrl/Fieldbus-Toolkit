@@ -213,13 +213,12 @@ footer{margin-top:48px;padding-top:14px;border-top:1px solid var(--line);font-si
 <p>I profili sono salvati localmente in un database SQLite (<code>~/.local/share/Fieldbus-Toolkit/</code> su Linux, <code>%LOCALAPPDATA%\Fieldbus-Toolkit\</code> su Windows). Il token di sessione dell'adattatore non viene salvato.</p>
 
 <h2 id="mappe">9. Aggiornare le mappe Modbus</h2>
-<p>Il programma contiene un catalogo di mappe Modbus, usato come riferimento sicuro. Il pulsante <span class="ui">Aggiorna DB Modbus</span>, nella testata del riquadro Configurazione, mostra quale catalogo è in uso e permette di scaricare le mappe più recenti dal repository privato <code>somotechsrl/Modbus-Maps</code>, senza installare una nuova versione del programma.</p>
+<p>Il programma contiene un catalogo di mappe Modbus, usato come riferimento sicuro. Il pulsante <span class="ui">Aggiorna DB Modbus</span>, nella testata del riquadro Configurazione, mostra quale catalogo è in uso e permette di scaricare le mappe più recenti dal repository pubblico <code>somotechsrl/Modbus-Maps</code>, senza installare una nuova versione del programma e senza credenziali.</p>
 <figure class="narrow">
   <img src="{{SHOT:mappe}}" alt="Finestra DB mappe Modbus">
   <figcaption>Figura 7 — Finestra «DB mappe Modbus»: catalogo installato, confronto con GitHub e legenda delle modifiche.</figcaption>
 </figure>
 <ol class="steps">
-  <li><b>Chiave di accesso</b> — Il repository è privato. Incollare la chiave di sola lettura ricevuta (token GitHub con il solo permesso <i>Contents: read</i>) e premere <span class="ui">Salva chiave</span>. La chiave è conservata in un file locale leggibile solo dall'utente e non viene più mostrata; <span class="ui">Rimuovi</span> la cancella. In alternativa si può impostare la variabile d'ambiente <code>FIELDBUS_MAPS_KEY</code>.</li>
   <li><b>Verifica</b> — <span class="ui">Verifica su GitHub</span> scarica l'ultima release, ne controlla integrità (SHA-256, dimensione, numero di mappe) e struttura, e mostra il confronto: mappe <span class="dot" style="background:var(--ok)"></span>nuove, <span class="dot" style="background:var(--yellow)"></span>modificate e <span class="dot" style="background:var(--bad)"></span>rimosse.</li>
   <li><b>Importazione</b> — <span class="ui">Importa</span> rende attive le mappe verificate. Restano attive anche dopo il riavvio.</li>
   <li><b>Ritorno</b> — <span class="ui">Usa mappe incorporate</span> torna in ogni momento al catalogo del programma.</li>
@@ -250,7 +249,7 @@ footer{margin-top:48px;padding-top:14px;border-top:1px solid var(--line);font-si
     <tr><td>Eccezione Modbus 2</td><td>Indirizzo di registro non valido per quel dispositivo: controllare base zero/uno e la funzione (03 contro 04).</td></tr>
     <tr><td>Eccezione Modbus 1 o 3</td><td>Funzione non supportata o quantità non ammessa: ridurre i blocchi o cambiare funzione.</td></tr>
     <tr><td>Risultato parziale</td><td>Alcuni blocchi della mappa non esistono nel firmware installato: aprire il dettaglio per vedere quali.</td></tr>
-    <tr><td>«Verifica su GitHub» non riesce</td><td>Chiave mancante, scaduta o senza accesso al repository; rete non disponibile. Il messaggio nella barra di stato indica il caso.</td></tr>
+    <tr><td>«Verifica su GitHub» non riesce</td><td>Rete non disponibile, nessuna release pubblicata o richieste temporaneamente limitate da GitHub. Il messaggio nella barra di stato indica il caso.</td></tr>
   </tbody>
 </table>
 
@@ -258,7 +257,7 @@ footer{margin-top:48px;padding-top:14px;border-top:1px solid var(--line);font-si
 <ul>
   <li>Il server locale accetta richieste solo da <code>127.0.0.1</code> con la chiave della sessione aperta.</li>
   <li>Le prove sono in sola lettura; non esistono comandi di scrittura, riavvio o reset.</li>
-  <li>Profili e mappe importate sono salvati in SQLite con tabelle tipizzate; la chiave di accesso alle mappe resta in un file separato con permessi ristretti.</li>
+  <li>Profili e mappe importate sono salvati in SQLite con tabelle tipizzate.</li>
   <li>Nessuna credenziale di impianto, VPN o MQTT viene usata o salvata.</li>
 </ul>
 

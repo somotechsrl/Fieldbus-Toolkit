@@ -1,6 +1,6 @@
 //! Driver catalog: the embedded copy of the shared catalog, optionally updated at
-//! runtime with a Modbus map bundle released in the private GitHub repository
-//! Modbus-Maps, read with a read-only access key kept outside the program.
+//! runtime with a Modbus map bundle from the releases of the public GitHub
+//! repository Modbus-Maps, downloaded without credentials.
 //!
 //! The bundle has the format distributed to the dataloggers (`export_modbus_bundle`):
 //! `manifest.json` `{schema_version, version, sha256, size, map_count}` and
@@ -15,19 +15,16 @@ use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
+    env,
     io::Read,
-    path::Path,
     sync::{Arc, LazyLock, RwLock},
     time::Duration,
 };
 
-/// Private repository of the Modbus maps (releases with manifest.json and catalog.json).
+/// Public repository of the Modbus maps (releases with manifest.json and catalog.json).
 pub const REPOSITORY_NAME: &str = "somotechsrl/Modbus-Maps";
 const REPOSITORY: &str = "https://api.github.com/repos/somotechsrl/Modbus-Maps";
 const MAX_BUNDLE: u64 = 8 << 20;
-/// Environment variable that overrides the key file (e.g. for managed installations).
-pub const KEY_VARIABLE: &str = "FIELDBUS_MAPS_KEY";
 
 pub struct Catalog {
     pub drivers: Vec<Value>,
@@ -234,55 +231,21 @@ fn repository() -> String {
     env::var("FIELDBUS_MAPS_REPOSITORY").unwrap_or_else(|_| REPOSITORY.into())
 }
 
-/// Read-only access key: the environment variable or the protected key file.
-pub fn key(file: &Path) -> Option<(String, &'static str)> {
-    let valid = |key: String| Some(key.trim().to_string()).filter(|key| valid_key(key));
-    env::var(KEY_VARIABLE).ok().and_then(valid).map(|key| (key, "variabile"))
-        .or_else(|| fs::read_to_string(file).ok().and_then(valid).map(|key| (key, "file")))
-}
-
-pub fn valid_key(key: &str) -> bool {
-    (20..=255).contains(&key.len()) && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
-/// Save (or remove, with an empty key) the access key; the file is readable by the user only.
-pub fn save_key(file: &Path, key: &str) -> Result<()> {
-    let key = key.trim();
-    if key.is_empty() {
-        return match fs::remove_file(file) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
-        };
-    }
-    ensure!(valid_key(key), "Chiave di accesso non valida");
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    use std::io::Write;
-    options.open(file)?.write_all(key.as_bytes())?;
-    Ok(())
-}
-
 /// Download and verify the latest release (explicit user action only).
-pub fn fetch(key: &str) -> Result<Bundle> {
-    // Authorization is never forwarded on redirects (asset downloads go to another host).
+pub fn fetch() -> Result<Bundle> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30))
         .user_agent(&format!("Fieldbus-Toolkit/{VERSION}")).build();
-    let authorization = format!("Bearer {key}");
-    let get = |url: &str, accept: &str| agent.get(url).set("Accept", accept)
-        .set("Authorization", &authorization).set("X-GitHub-Api-Version", "2022-11-28").call();
+    let get = |url: &str, accept: &str| agent.get(url).set("Accept", accept).set("X-GitHub-Api-Version", "2022-11-28").call();
     let release: Value = match get(&format!("{}/releases/latest", repository()), "application/vnd.github+json") {
         Ok(response) => serde_json::from_reader(response.into_reader().take(MAX_BUNDLE)).context("Risposta GitHub non leggibile")?,
-        Err(ureq::Error::Status(401, _)) => bail!("Chiave di accesso alle mappe Modbus non valida o scaduta"),
-        Err(ureq::Error::Status(403 | 404, _)) =>
-            bail!("Nessuna release di mappe Modbus accessibile: repository senza release o chiave senza accesso"),
+        Err(ureq::Error::Status(404, _)) => bail!("Nessuna release di mappe Modbus pubblicata su GitHub"),
+        Err(ureq::Error::Status(403 | 429, _)) => bail!("GitHub ha limitato temporaneamente le richieste: riprovare più tardi"),
         Err(ureq::Error::Status(status, _)) => bail!("GitHub ha risposto con lo stato {status}"),
         Err(error) => bail!("GitHub non raggiungibile: {}", error.kind()),
     };
     let asset = |name: &str| -> Result<Vec<u8>> {
         let url = release["assets"].as_array().into_iter().flatten().find(|asset| asset["name"] == name)
-            .and_then(|asset| asset["url"].as_str())
+            .and_then(|asset| asset["browser_download_url"].as_str())
             .with_context(|| format!("Release senza {name}"))?;
         let mut data = Vec::new();
         get(url, "application/octet-stream").map_err(|error| anyhow::anyhow!("Download {name}: {}", error.kind()))?
@@ -336,22 +299,6 @@ pub mod tests {
         let (manifest, data) = bundle(vec![layout, map("b", "1")]);
         let (_, _, maps, extensions) = verify(&manifest, &data).unwrap();
         assert_eq!((maps.len(), extensions), (1, vec!["higeco-gwc".to_string()]));
-    }
-
-    #[test]
-    fn access_keys_are_kept_in_a_private_file() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("maps.key");
-        assert!(save_key(&file, "not a key").is_err());
-        save_key(&file, &format!(" github_pat_{} ", "A1".repeat(20))).unwrap();
-        #[cfg(unix)]
-        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600);
-        if env::var_os(KEY_VARIABLE).is_none() {
-            assert_eq!(key(&file).unwrap(), (format!("github_pat_{}", "A1".repeat(20)), "file"));
-        }
-        save_key(&file, "").unwrap();
-        save_key(&file, "").unwrap();
-        assert!(!file.exists());
     }
 
     #[test]

@@ -101,14 +101,10 @@ La traccia ha limiti di memoria dichiarati, con conservazione degli eventi recen
 
 Il catalogo incorporato nel programma è il ripiego. Il pulsante «Aggiorna DB
 Modbus» in Configurazione mostra la fonte attiva e, su richiesta, confronta le
-mappe installate con l'ultima release del repository **privato**
+mappe installate con l'ultima release del repository **pubblico**
 `somotechsrl/Modbus-Maps` (nuove, modificate, rimosse), poi le importa.
-
-- Serve una chiave di accesso in sola lettura (token GitHub fine-grained,
-  permesso *Contents: read* sul solo repository). Si inserisce nel dialogo ed è
-  salvata in `modbus-maps.key` accanto al database (permessi 0600), oppure si
-  passa con la variabile `FIELDBUS_MAPS_KEY`. Non viene mai mostrata né inclusa
-  nel programma.
+Nessuna credenziale: le release si scaricano anonimamente (asset
+`manifest.json` e `catalog.json`).
 - Il pacchetto è verificato con il manifest (dimensione, SHA-256, versione,
   numero di mappe) e con le regole del motore; le estensioni sono escluse.
 - Le mappe importate sono salvate in tabelle SQLite tipizzate (schema 2) e

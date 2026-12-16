@@ -6,8 +6,8 @@ Rilievo eseguito in sola lettura; nessun repository modificato.
 ## Obiettivo
 
 Una sola fonte delle mappe Modbus (registri, funzione, aree, decoder, fonti
-documentali), pubblicata come pacchetto dati con versione, in un repository **interamente
-privato** letto dalle tre applicazioni con una chiave di accesso. I tre
+documentali), pubblicata come pacchetto dati con versione, in un repository **pubblico**
+letto dalle applicazioni senza credenziali. I tre
 progetti la caricano a runtime: correggere o aggiungere una mappa non richiede
 di ricompilare né di rilasciare le applicazioni. Il motore (letture, finestre,
 aree, tipi del decoder) resta nel codice e cambia solo per nuove capacità.
@@ -46,13 +46,13 @@ Copie non allineate rilevate: il pacchetto pubblicato su NoWireOs-U-Config ha
 
 ## Proposta
 
-### 1. Repository privato `somotechsrl/Modbus-Maps`
+### 1. Repository pubblico `somotechsrl/Modbus-Maps`
 
-Decisione dell'utente (16 dicembre 2026): sorgenti, storia di verifica **e
-release** sono private. Nessun repository pubblico. Le tre applicazioni
-leggono le release con una **chiave di accesso in sola lettura** (token GitHub
-fine-grained con il solo permesso *Contents: read* sul solo repository
-Modbus-Maps, una chiave per applicazione, revocabile e con scadenza).
+Decisione finale dell'utente (16 dicembre 2026): **tutto Modbus-Maps è
+pubblico** — mappe, strumenti, storia e release — perché una chiave di accesso
+complicava troppo l'uso. Le applicazioni scaricano le release senza
+credenziali. Ipotesi precedenti (repository privato con chiave, oppure release
+pubbliche separate) sono superate.
 
 - Una mappa per file (`maps/<costruttore>/<modello>.json`): revisioni leggibili
   e conflitti rari. Profili di connessione in un file dedicato.
@@ -60,8 +60,8 @@ Modbus-Maps, una chiave per applicazione, revocabile e con scadenza).
   `extent`/`batch`, decoder (campi tipizzati o layout), profilo di connessione
   e **provenienza**: documento del costruttore (URL, revisione, SHA-256) e
   stato di verifica (`documento`, `simulatore`, `dispositivo` con data,
-  firmware). Anche se privato, il pacchetto distribuito ai dispositivi non
-  contiene nomi di impianti o clienti: restano nella storia di verifica.
+  firmware). Essendo tutto pubblico, nessun nome di impianto o cliente entra
+  nel repository: né nelle mappe né nella provenienza.
 - Schema JSON versionato e validatore; prova di lettura con simulatore per
   ogni mappa; GitHub Actions su ogni pull request.
 - Le mappe Solis/SolaX/SMA oggi negli import di IOTGate vengono migrate qui.
@@ -74,46 +74,44 @@ Modbus-Maps, una chiave per applicazione, revocabile e con scadenza).
 
 ### 2. Pacchetto dati
 
-- Pubblicazione con tag (`vAAAA.MM.GG[.N]`) come release GitHub **privata** in
+- Pubblicazione con tag (`vAAAA.MM.GG[.N]`) come release GitHub **pubblica** di
   `Modbus-Maps`: asset `catalog.json` (formato attuale di
   `export_modbus_bundle`) e `manifest.json` (versione = SHA-256[:16],
   SHA-256, dimensione, numero mappe, capacità richieste, commit sorgente).
 - Schema 2 compatibile con l'attuale 1 (stessi campi `maps[].modbus`, più
   decoder completi, profili e provenienza); i consumatori esistenti continuano
   a funzionare durante la migrazione.
-- Integrità: HTTPS autenticato più SHA-256 e dimensione del manifest, e
-  validazione con le regole del motore prima dell'uso. Una firma Ed25519 resta
-  possibile in seguito come difesa contro una chiave d'accesso compromessa.
-- Le chiavi di accesso non sono mai incorporate in binari, immagini o Git:
-  file locale protetto (0600) o variabile d'ambiente/segreto del servizio.
-- Prima di ogni release un controllo automatico rifiuta nel pacchetto
+- Integrità: HTTPS più SHA-256 e dimensione del manifest, e validazione con le
+  regole del motore prima dell'uso. Una firma Ed25519 del manifest (chiave
+  pubblica nei consumatori, privata solo nella pipeline) è il passo successivo
+  consigliato, dato che il pacchetto è pubblico.
+- A ogni commit e release un controllo automatico rifiuta nel repository
   testi che identificano impianti o clienti (per esempio le note «due impianti
   CCI» o «Villa Giardino» presenti oggi in sorgenti e decoder legacy).
 
 ### 3. Distribuzione
 
-IOTGate scarica le release private con la propria chiave (segreto del
-servizio, invece dei commit manuali in NoWireOs-U-Config, che resta per le
+IOTGate scarica le release pubbliche (invece dei commit manuali in NoWireOs-U-Config, che resta per le
 configurazioni dei datalogger), verifica SHA-256 e schema e serve manifest e
 pacchetto come oggi, mantenendo la versione precedente per i rollback. I
 dispositivi NoWireOS continuano a usare il canale IOTGate esistente con il
-proprio token: **nessuna chiave GitHub sui dispositivi**, nessun accesso
+proprio token: nessun accesso
 diretto a GitHub (certificati ESP32, reti chiuse).
 
 ### 4. Consumatori
 
 | Consumatore | Modifiche |
 |---|---|
-| NoWireOS-U Linux | Nessuna chiave GitHub (riceve da IOTGate); aggiornamento pianificato opzionale oltre a quello manuale; copia nel pacchetto come ripiego |
+| NoWireOS-U Linux | Riceve da IOTGate; aggiornamento pianificato opzionale oltre a quello manuale; copia nel pacchetto come ripiego |
 | NoWireOS-U Teltonika | Console e runtime leggono il catalogo fuso (ipk + `current.json`); le righe salvate conservano il nome del driver e risolvono i registri alla lettura, non una copia in UCI |
 | NoWireOS-U ESP32 | URL e token configurabili; verifica della dimensione; rotazione atomica; i layout restano compilati e sono dichiarati come capacità |
 | IOTGate | Import automatico di ogni nuova versione nelle tabelle tipizzate `Maps_Modbus`/`Maps_Modbus_Regs` (con `word_registers` come colonna o tabella collegata, non JSON); migrazioni versionate dello schema; i decoder smettono di arrivare dall'immagine |
-| Fieldbus-Toolkit | **Realizzato** (16 dicembre 2026, non ancora rilasciato): pulsante «Aggiorna DB Modbus» in Configurazione con stato, confronto installata/GitHub (nuove, modificate, rimosse) e importazione su azione esplicita; chiave dell'utente in file 0600 accanto al database o in `FIELDBUS_MAPS_KEY`, mai mostrata; catalogo incorporato come ripiego e ritorno con un clic; mappe in tabelle SQLite tipizzate (driver, blocchi, campi decoder) aggiornate a ogni import, senza JSON nel database; versione del catalogo visibile in interfaccia |
+| Fieldbus-Toolkit | **Realizzato** (16 dicembre 2026, non ancora rilasciato): pulsante «Aggiorna DB Modbus» in Configurazione con stato, confronto installata/GitHub (nuove, modificate, rimosse) e importazione su azione esplicita, senza credenziali; catalogo incorporato come ripiego e ritorno con un clic; mappe in tabelle SQLite tipizzate (driver, blocchi, campi decoder) aggiornate a ogni import, senza JSON nel database; versione del catalogo visibile in interfaccia |
 
 ### 5. Flusso di una modifica
 
 Pull request su Modbus-Maps → validazione, simulatore e revisione → tag →
-release privata → IOTGate la rileva con la sua chiave → aggiornamento dei dispositivi (manuale o
+release pubblica → IOTGate la rileva → aggiornamento dei dispositivi (manuale o
 pianificato) con rollback; il Toolkit la importa su richiesta. Nessuna
 ricompilazione dei tre progetti.
 
@@ -122,7 +120,7 @@ ricompilazione dei tre progetti.
 1. Creare Modbus-Maps importando la sorgente attuale (61 mappe, senza estensioni) con la storia
    di provenienza; validatore e CI.
 2. Ripubblicare subito il pacchetto attuale (oggi fermo a 60 mappe).
-3. IOTGate: lettura delle release private con chiave di servizio, import automatico dei decoder,
+3. IOTGate: lettura delle release pubbliche, import automatico dei decoder,
    migrazione delle mappe Solis/SolaX/SMA.
 4. NoWireOS-U: verifiche su Linux ed ESP32, correzione Teltonika; la sorgente in
    `shared/drivers` diventa una copia generata o viene sostituita dal
@@ -134,7 +132,7 @@ ricompilazione dei tre progetti.
 
 - Spostare la fonte autorevole da NoWireOS-U a Modbus-Maps (decisione dei
   responsabili di NoWireOS-U).
-- Emissione, rotazione e revoca delle chiavi di accesso (una per applicazione).
+- Firma Ed25519 del manifest e custodia della chiave di firma.
 - Aggiornamento dei dispositivi: solo manuale o anche pianificato.
 - PVPortal (driver nativi in `pvportal/native_drivers`, mappe importate dal
   vecchio PHP) è una fonte da unire, su indicazione dell'utente del 16 dicembre

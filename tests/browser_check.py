@@ -3,7 +3,7 @@ from playwright.sync_api import sync_playwright,expect
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 command=[os.environ['TOOLKIT_BINARY']]
 # Maps repository unreachable on purpose: the check must fail cleanly, without network access.
-process=subprocess.Popen(command+['--no-browser'],cwd=ROOT,stdout=subprocess.PIPE,text=True,env={**os.environ,'FIELDBUS_MAPS_REPOSITORY':'http://127.0.0.1:9','FIELDBUS_MAPS_KEY':'github_pat_browser_check_0000000000'})
+process=subprocess.Popen(command+['--no-browser'],cwd=ROOT,stdout=subprocess.PIPE,text=True,env={**os.environ,'FIELDBUS_MAPS_REPOSITORY':'http://127.0.0.1:9'})
 try:
  line=process.stdout.readline().strip();assert line.startswith('READY '),line
  url=line[6:];base,token=url.split('/#');base+='/'
@@ -42,11 +42,10 @@ try:
    page.locator('#closeTrace').click();expect(page.locator('#traceDialog')).not_to_be_visible();assert page.locator('#resultsCard').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}')==before_trace
    expect(page.locator('#mapsInfo')).to_have_text(re.compile(r'^Mappe: Incorporate · \d+$'));maps_button=page.locator('#updateMaps').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}');config_info=page.locator('#configCard .section-title .info').first.bounding_box()
    assert abs(config_info['width']-config_info['height'])<0.5,config_info
-   page.locator('#updateMaps').click();expect(page.locator('#mapsDialog')).to_be_visible();expect(page.locator('#mapsVersions tr')).to_have_count(5);expect(page.locator('#mapsKeyState')).to_have_text('Configurata (variabile)');expect(page.locator('#mapsRemoveKey')).to_be_disabled();expect(page.locator('#mapsChanges')).to_contain_text('Verifica su GitHub');expect(page.locator('#mapsLegend > span')).to_have_count(3)
+   page.locator('#updateMaps').click();expect(page.locator('#mapsDialog')).to_be_visible();expect(page.locator('#mapsVersions tr')).to_have_count(5);expect(page.locator('#mapsRepository')).to_have_text('somotechsrl/Modbus-Maps');expect(page.locator('#mapsChanges')).to_contain_text('Verifica su GitHub');expect(page.locator('#mapsLegend > span')).to_have_count(3)
    dialog_box=page.locator('#mapsDialog').bounding_box();info=page.locator('#mapsDialog .info').bounding_box();assert abs(info['width']-info['height'])<0.5,info;assert dialog_box['width']<=width,dialog_box
    status_box=page.locator('#status').bounding_box();page.locator('#mapsCheck').click();expect(page.locator('#status')).to_have_class(re.compile('error'));expect(page.locator('#status')).to_contain_text('GitHub non raggiungibile');assert page.locator('#mapsDialog').bounding_box()==dialog_box and page.locator('#status').bounding_box()==status_box
-   page.locator('#mapsKey').fill('chiave errata');page.locator('#mapsSaveKey').click();expect(page.locator('#status')).to_have_text('Chiave di accesso non valida');assert page.locator('#mapsDialog').bounding_box()==dialog_box
-   heights={page.locator(f'#{name}').bounding_box()['height'] for name in ['mapsKey','mapsSaveKey','mapsRemoveKey','mapsCheck','mapsImport','mapsEmbedded']};assert len(heights)==1,heights
+   heights={page.locator(f'#{name}').bounding_box()['height'] for name in ['mapsCheck','mapsImport','mapsEmbedded','closeMaps']};assert len(heights)==1,heights
    assert page.locator('#mapsDialog').evaluate('(e)=>e.scrollWidth<=e.clientWidth'),'no horizontal scroll in the maps dialog'
    page.screenshot(path=str(ROOT/'build'/f'maps-{width}.png'))
    page.locator('#closeMaps').click();expect(page.locator('#mapsDialog')).not_to_be_visible();assert page.locator('#updateMaps').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}')==maps_button

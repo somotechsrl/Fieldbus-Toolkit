@@ -146,7 +146,7 @@ impl Server {
     /// Start on an existing data folder, with extra environment variables.
     pub fn start_in(folder: &std::path::Path, variables: &[(&str, &str)]) -> Self {
         let mut command = Command::new(BINARY);
-        command.args(["--no-browser", "--store"]).arg(folder.join("p.sqlite3")).env_remove("FIELDBUS_MAPS_KEY");
+        command.args(["--no-browser", "--store"]).arg(folder.join("p.sqlite3"));
         for (key, value) in variables {
             command.env(key, value);
         }

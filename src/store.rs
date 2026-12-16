@@ -36,11 +36,6 @@ impl Store {
         Ok(store)
     }
 
-    /// Protected file of the access key to the Modbus maps, next to the database.
-    pub fn key_file(&self) -> PathBuf {
-        self.0.with_file_name("modbus-maps.key")
-    }
-
     /// Install the catalog selected in the database (imported maps or the embedded one).
     pub fn activate(&self) -> Result<Arc<Catalog>> {
         let mut db = self.connect()?;
