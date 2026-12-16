@@ -11,6 +11,17 @@ progetti la caricano a runtime: correggere o aggiungere una mappa non richiede
 di ricompilare né di rilasciare le applicazioni. Il motore (letture, finestre,
 aree, tipi del decoder) resta nel codice e cambia solo per nuove capacità.
 
+Perimetro deciso:
+
+- **Solo Modbus** (RTU, ASCII, TCP; funzioni di lettura). I protocolli
+  proprietari (Aurora, Refusol, SMA/YASDI) e le loro tabelle restano nel codice
+  del motore di ciascun progetto e non fanno parte della fonte mappe.
+- **Una sola fonte** su GitHub, in un progetto separato dai consumatori.
+- **Tre consumatori**: IOTGate, NoWireOS-U (Linux, Teltonika, ESP32) e
+  Fieldbus-Toolkit.
+- Le **estensioni** (mappe che richiedono decoder scritti nel codice, oggi
+  Higeco GWC) sono escluse finché non ne viene definito il modello.
+
 ## Situazione attuale
 
 Esiste già un canale a runtime per i registri di acquisizione:
