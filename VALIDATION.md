@@ -159,3 +159,16 @@ uniche, 10 alias risolti alla mappa canonica senza doppioni nel catalogo.
 Avviso di aggiornamento in Chromium a 1440 e 390 pixel (IT/EN) con GitHub
 simulato: barra di stato a 64/80 px invariati, scorrimento interno su mobile,
 nessuno scorrimento orizzontale. Modbus-Maps è solo letto.
+
+## Release 0.1.13 — 16 dicembre 2026
+
+Formato 2 di Modbus-Maps e controllo orario delle nuove versioni. Build con
+`tools/release.py` (68 test, manuali IT/EN, DEB, ZIP, MSI), `deb_check`,
+`deb_usb_check`, `windows_check`, `msi_check` (anche aggiornamento da 0.1.12)
+superati. Release reale `v2026.12.16.10`: formato 2 con 120 mappe, 1280
+scritture scartate, vocabolario di 191 voci tradotto per intero; formato 1 e
+formato 2 equivalenti. Prova completa con GitHub simulato in formato 2 e
+dispositivo TCP: registri e bobine sulla stessa connessione, campi decodificati.
+Chromium a 1440 e 390 pixel (IT/EN) sul binario di release: circolino «i» dei
+campi 22×22 px, righe su una linea, avviso orario senza ripetizioni né sopra un
+test in corso, barra di stato 64/80 px invariata. Modbus-Maps è solo letto.
