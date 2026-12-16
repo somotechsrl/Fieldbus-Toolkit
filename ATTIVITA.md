@@ -24,8 +24,10 @@ database profili reale, la 0.1.14 installata ha migrato lo schema da 5 a 6 e
 ha importato da GitHub la release v2026.12.16.17 (121 mappe, 45 con ruolo,
 nessuna violazione FK). Non rieseguiti `windows_check` e `msi_check`, né
 controlli grafici: l’interfaccia non è cambiata. Le istanze 0.1.13 aperte
-dall’utente non sono state chiuse e vanno riavviate per usare la nuova
-versione. Il vincolo di Modbus-Maps «role ammesso solo se una mappa lo
+dall’utente sono state poi chiuse su sua richiesta (nessun test in corso) e
+l’applicazione è stata riaperta dal collegamento del menu: 0.1.14 attiva,
+database profili reale migrato allo schema 6. L’utente ha confermato che
+«Update Modbus DB» ora funziona. Il vincolo di Modbus-Maps «role ammesso solo se una mappa lo
 indica» non è controllato dal Toolkit, perché le estensioni sono escluse dal
 pacchetto. Cartella non versionata `proposals/` lasciata intatta.
 
