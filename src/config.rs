@@ -145,3 +145,98 @@ impl Config {
         Duration::from_millis(self.timeout_ms)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base() -> Value {
+        json!({"driver":"modbus-generic","device":"COM1","units":"1-3,7,3","registers":"0:10"})
+    }
+
+    fn with(key: &str, value: Value) -> Value {
+        let mut data = base();
+        data[key] = value;
+        data
+    }
+
+    #[test]
+    fn unit_ranges_are_normalized_without_duplicates() {
+        assert_eq!(Config::parse(&base(), true).unwrap().units, "1,2,3,7");
+        assert_eq!(Config::parse(&with("units", json!(" 1 , 2-3")), true).unwrap().units, "1,2,3");
+    }
+
+    #[test]
+    fn every_catalog_driver_has_a_valid_default_configuration() {
+        for driver in CATALOG.iter() {
+            let parity = if driver["legacy"]["protocol"] == "refusol" { "E" } else { "N" };
+            let mut data = with("driver", driver["name"].clone());
+            data["registers"] = driver["modbus"]["registers"].clone();
+            if data["registers"].is_null() {
+                data["registers"] = json!("0:1");
+            }
+            data["parity"] = json!(parity);
+            data["units"] = json!("1");
+            Config::parse(&data, true).unwrap_or_else(|error| panic!("{}: {error:#}", driver["name"]));
+        }
+    }
+
+    #[test]
+    fn invalid_values_and_write_functions_are_refused() {
+        for (key, value) in [
+            ("units", json!("0")), ("units", json!("4-1")), ("units", json!("1,,2")), ("units", json!("248")),
+            ("function", json!(16)), ("function", json!(6)), ("function", json!(5)),
+            ("timeout_ms", json!(0)), ("budget_s", json!(181)), ("baudrate", json!(true)),
+            ("baudrate", json!(-9600)), ("baudrate", json!(9600.5)),
+            ("registers", json!("65535:2")), ("registers", json!("0:0")), ("registers", json!("-1:5")),
+            ("registers", json!("0:126")), ("registers", json!("")),
+            ("device", json!("")), ("device", json!("COM1\n")), ("rts", json!("invalid")), ("parity", json!("X")),
+            ("transport", json!("udp")), ("adapter_token", json!("abc")), ("adapter_token", json!("A".repeat(64))),
+        ] {
+            assert!(Config::parse(&with(key, value.clone()), true).is_err(), "{key}={value}");
+        }
+    }
+
+    #[test]
+    fn oversized_tests_are_refused() {
+        let registers = (0..256).map(|block| format!("{}:1", block * 2)).collect::<Vec<_>>().join(" ");
+        assert!(Config::parse(&with("registers", json!(registers)), true).is_ok());
+        let registers = (0..257).map(|block| format!("{}:1", block * 2)).collect::<Vec<_>>().join(" ");
+        assert!(Config::parse(&with("registers", json!(registers)), true).is_err());
+        let mut data = with("units", json!("1-247"));
+        data["registers"] = json!("0:125 125:125 250:125 375:125");
+        assert!(Config::parse(&data, true).is_err());
+    }
+
+    #[test]
+    fn proprietary_drivers_require_their_serial_framing() {
+        let aurora = |extra: Value| {
+            let mut data = json!({"driver":"aurora-proprietary","device":"COM1"});
+            data.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            Config::parse(&data, true)
+        };
+        assert!(aurora(json!({})).is_ok());
+        assert!(aurora(json!({"parity":"E"})).is_err());
+        assert!(aurora(json!({"transport":"tcp","host":"127.0.0.1"})).is_err());
+        let refusol = CATALOG.iter().find(|item| item["legacy"]["protocol"] == "refusol").unwrap();
+        let data = json!({"driver":refusol["name"],"device":"COM1","parity":"E","units":"0-31"});
+        assert_eq!(Config::parse(&data, true).unwrap().unit_ids().unwrap().len(), 32);
+        let sma = CATALOG.iter().find(|item| item["legacy"]["protocol"] == "smanet").unwrap();
+        assert!(Config::parse(&json!({"driver":sma["name"],"device":"COM1","rts":"on"}), true).is_err());
+    }
+
+    #[test]
+    fn tcp_accepts_only_explicit_unicast_addresses() {
+        let tcp = |host: &str| Config::parse(&json!({"driver":"modbus-generic","transport":"tcp","host":host}), true);
+        assert!(tcp("192.168.1.10").is_ok());
+        assert!(tcp("::1").is_ok());
+        for host in ["", "example.com", "http://192.168.1.10", "0.0.0.0", "224.0.0.1"] {
+            assert!(tcp(host).is_err(), "{host}");
+        }
+    }
+
+    #[test]
+    fn profiles_may_omit_the_device() {
+        assert!(Config::parse(&with("device", json!("")), false).is_ok());
+    }
+}

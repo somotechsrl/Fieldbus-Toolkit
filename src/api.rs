@@ -194,3 +194,19 @@ fn csv_cell(value: &Value) -> String {
         value => value.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_cells_cannot_start_formulas() {
+        assert_eq!(csv_cell(&json!("=SUM(A1)")), "'=SUM(A1)");
+        assert_eq!(csv_cell(&json!(" \t@x")), "' \t@x");
+        assert_eq!(csv_cell(&json!("-3")), "'-3");
+        assert_eq!(csv_cell(&json!(-3)), "-3");
+        assert_eq!(csv_cell(&json!(12.5)), "12.5");
+        assert_eq!(csv_cell(&Value::Null), "");
+        assert_eq!(csv_cell(&json!("Pac")), "Pac");
+    }
+}

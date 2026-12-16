@@ -133,3 +133,67 @@ impl Store {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (tempfile::TempDir, Store) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("profiles.sqlite3")).unwrap();
+        (folder, store)
+    }
+
+    #[test]
+    fn typed_children_roundtrip_and_ids_are_stable() {
+        let (_folder, store) = store();
+        let config = json!({"driver":"aurora-proprietary","device":"COM12","units":"1-3,13","registers":"0:2 10:3",
+            "adapter_token":"a".repeat(64),"adapter_fingerprint":"b".repeat(64)});
+        let id = store.save("Banco", &config).unwrap();
+        let profile = store.get(id).unwrap();
+        assert_eq!((profile["units"].as_str(), profile["registers"].as_str()), (Some("1,2,3,13"), Some("0:2 10:3")));
+        assert_eq!(profile["adapter_fingerprint"], "b".repeat(64));
+        assert!(profile.get("adapter_token").is_none(), "the per-session token is not persisted");
+        let mut changed = config.clone();
+        changed["units"] = json!("13");
+        assert_eq!(store.save("Banco", &changed).unwrap(), id);
+        let db = store.connect().unwrap();
+        let count = |table: &str| db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("profile_units"), 1);
+        assert_eq!(db.prepare("PRAGMA foreign_key_check").unwrap().query([]).unwrap().next().unwrap().is_none(), true);
+        let plan: String = db.query_row("EXPLAIN QUERY PLAN SELECT * FROM profiles WHERE id=?", [id], |row| row.get(3)).unwrap();
+        assert!(plan.contains("PRIMARY KEY"), "{plan}");
+        store.delete(id).unwrap();
+        assert_eq!((count("profiles"), count("profile_units"), count("profile_blocks")), (0, 0, 0));
+    }
+
+    #[test]
+    fn invalid_profile_leaves_previous_values() {
+        let (_folder, store) = store();
+        let id = store.save("Banco", &json!({"driver":"modbus-generic","units":"1"})).unwrap();
+        assert!(store.save("Banco", &json!({"driver":"modbus-generic","units":"999"})).is_err());
+        assert_eq!(store.get(id).unwrap()["units"], "1");
+        for name in ["", " ", "a\nb", &"x".repeat(81)] {
+            assert!(store.save(name, &json!({"driver":"modbus-generic"})).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn listing_joins_the_driver_name() {
+        let (_folder, store) = store();
+        store.save("B", &json!({"driver":"modbus-generic"})).unwrap();
+        store.save("A", &json!({"driver":"aurora-proprietary"})).unwrap();
+        let names: Vec<_> = store.list().unwrap().iter().map(|row| (row["name"].clone(), row["driver"].clone())).collect();
+        assert_eq!(names, [(json!("A"), json!("aurora-proprietary")), (json!("B"), json!("modbus-generic"))]);
+    }
+
+    #[test]
+    fn existing_database_is_reused_and_newer_schemas_refused() {
+        let (folder, store) = store();
+        let id = store.save("Banco", &json!({"driver":"modbus-generic","units":"5"})).unwrap();
+        let path = folder.path().join("profiles.sqlite3");
+        assert_eq!(Store::open(&path).unwrap().get(id).unwrap()["units"], "5");
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", 2).unwrap();
+        assert!(Store::open(&path).is_err());
+    }
+}

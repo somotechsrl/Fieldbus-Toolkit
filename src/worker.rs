@@ -112,32 +112,39 @@ fn connect(config: &Config) -> Result<Box<dyn Stream>> {
     }
 }
 
-pub fn result(unit: Value, values: Vec<Value>, registers: Vec<Value>, errors: Vec<(Option<Block>, String)>) -> Result<()> {
-    let mut diagnostics: Vec<Value> = Vec::new();
-    let mut messages = Vec::new();
+const PERMISSION_HINT: &str = "Verifica i permessi effettivi sulla porta seriale. Il pacchetto Linux assegna automaticamente l’accesso agli adattatori USB alla sessione desktop locale attiva tramite udev e systemd-logind. Se l’accesso resta negato, verifica che la regola sia installata e applicata alla porta. Per sessioni SSH o senza desktop controlla anche il gruppo della porta (spesso dialout) e i gruppi effettivi del processo: il solo login nell’applicazione non li aggiorna.";
+const READ_HINT: &str = "Verifica i dettagli tecnici e i parametri del collegamento prima di ripetere la prova.";
+
+/// Groups identical failures, keeping every original message and register block.
+fn diagnostics(errors: &[(Option<Block>, String)]) -> Vec<Value> {
+    let mut groups: Vec<Value> = Vec::new();
     for (block, message) in errors {
-        messages.push(match block {
-            Some(block) => format!("Registro {}, quantità {}: {message}", block.address, block.count),
-            None => message.clone(),
-        });
-        let index = diagnostics.iter().position(|entry| entry["message"] == message).unwrap_or_else(|| {
+        let index = groups.iter().position(|entry| entry["message"] == *message).unwrap_or_else(|| {
             let lower = message.to_lowercase();
-            let permission = ["permission denied", "errno 13", "access is denied", "accesso negato", "os error 5"]
+            let permission = ["permission denied", "errno 13", "access is denied", "accesso negato", "os error 5", "os error 13"]
                 .iter().any(|text| lower.contains(text));
             let (code, title, hint) = if permission {
-                ("permission", "Accesso alla porta negato", "Verifica i permessi effettivi sulla porta seriale. Su Linux controlla la regola udev e la sessione desktop. Per sessioni SSH o senza desktop verifica il gruppo della porta (spesso dialout) e i gruppi effettivi del processo.")
+                ("permission", "Accesso alla porta negato", PERMISSION_HINT)
             } else {
-                ("read", "Lettura non riuscita", "Verifica i dettagli tecnici e i parametri del collegamento prima di ripetere la prova.")
+                ("read", "Lettura non riuscita", READ_HINT)
             };
-            diagnostics.push(json!({"code":code,"title":title,"hint":hint,"message":message,"blocks":[]}));
-            diagnostics.len() - 1
+            groups.push(json!({"code":code,"title":title,"hint":hint,"message":message,"blocks":[]}));
+            groups.len() - 1
         });
         if let Some(block) = block {
-            diagnostics[index]["blocks"].as_array_mut().unwrap().push(json!({"address":block.address,"count":block.count}));
+            groups[index]["blocks"].as_array_mut().unwrap().push(json!({"address":block.address,"count":block.count}));
         }
     }
+    groups
+}
+
+pub fn result(unit: Value, values: Vec<Value>, registers: Vec<Value>, errors: Vec<(Option<Block>, String)>) -> Result<()> {
+    let messages: Vec<_> = errors.iter().map(|(block, message)| match block {
+        Some(block) => format!("Registro {}, quantità {}: {message}", block.address, block.count),
+        None => message.clone(),
+    }).collect();
     emit(json!({"kind":"result","unit":unit,"values":values,"registers":registers,
-        "error":messages.join("; "),"diagnostics":diagnostics}))
+        "error":messages.join("; "),"diagnostics":diagnostics(&errors)}))
 }
 
 pub fn reading(unit: Value, reading: Reading) -> Result<()> {
@@ -159,8 +166,14 @@ fn decode(config: &Config, words: &BTreeMap<u16, Value>) -> Vec<Value> {
                     .map(|byte| if byte.is_ascii() { char::from(byte) } else { '\u{fffd}' }).collect();
                 json!(text.trim_matches(['\0', ' ']))
             } else {
-                let value = raw.into_iter().fold(0., |value, word| value * 65536. + f64::from(word));
-                json!(value * field["factor"].as_f64().unwrap_or(1.))
+                let integer = raw.into_iter().fold(0u128, |value, word| (value << 16) | u128::from(word));
+                let factor = &field["factor"];
+                // Integer factors keep integer readings, as the catalog defines them.
+                match if factor.is_null() { Some(1) } else { factor.as_i64() } {
+                    Some(factor) => i128::try_from(integer).ok().and_then(|value| value.checked_mul(i128::from(factor)))
+                        .and_then(|value| i64::try_from(value).ok()).map_or_else(|| json!(integer as f64 * factor as f64), |value| json!(value)),
+                    None => json!(integer as f64 * factor.as_f64().unwrap_or(1.)),
+                }
             };
             Some(json!({"field":field["output"].as_str().filter(|name| !name.is_empty()).unwrap_or(field["name"].as_str()?),
                 "value":value,"unit":field["unit"].as_str().unwrap_or("")}))
@@ -270,4 +283,47 @@ pub fn main() -> Result<()> {
     io::stdin().take(65537).read_to_string(&mut input)?;
     let data: Value = serde_json::from_str(&input).context("Configurazione worker non valida")?;
     run(Config::parse(&data, true)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identical_errors_are_grouped_with_all_blocks() {
+        let denied = "Permission denied (os error 13)".to_string();
+        let groups = diagnostics(&[
+            (Some(Block { address: 768, count: 90 }), denied.clone()),
+            (Some(Block { address: 512, count: 8 }), denied.clone()),
+            (None, "Timeout risposta".into()),
+        ]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["code"], "permission");
+        assert_eq!(groups[0]["blocks"].as_array().unwrap().len(), 2);
+        assert!(groups[0]["hint"].as_str().unwrap().contains("systemd-logind"));
+        assert_eq!(groups[1]["code"], "read");
+        assert_eq!(groups[1]["message"], "Timeout risposta");
+    }
+
+    #[test]
+    fn windows_access_denied_is_a_permission_problem() {
+        assert_eq!(diagnostics(&[(None, "Accesso negato. (os error 5)".into())])[0]["code"], "permission");
+    }
+
+    #[test]
+    fn decoder_uses_catalog_scaling_only_for_its_function() {
+        let mut config = Config::parse(&json!({"driver":"goodwe-gw30k-mt","device":"x"}), true).unwrap();
+        let fields = config.driver()["modbus"]["decoder"]["fields"].as_array().unwrap();
+        let words: BTreeMap<u16, Value> = fields.iter().flat_map(|field| field["regs"].as_array().unwrap().iter()
+            .map(|address| (address.as_u64().unwrap() as u16, json!(0x4142)))).collect();
+        let decoded = decode(&config, &words);
+        assert_eq!(decoded.len(), fields.len());
+        for (field, row) in fields.iter().zip(&decoded) {
+            if field["type"] != "string" && field["factor"].as_i64().unwrap_or(1) == 1 && field["factor"].as_f64().unwrap_or(1.) == 1. {
+                assert!(row["value"].is_i64(), "{row}");
+            }
+        }
+        config.function = 4;
+        assert!(decode(&config, &words).iter().all(|row| row["unit"] == "registro"));
+    }
 }

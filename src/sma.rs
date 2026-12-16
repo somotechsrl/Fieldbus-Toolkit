@@ -13,18 +13,6 @@ fn native_dir() -> Result<PathBuf> {
     Ok(PathBuf::from("build/native").join(if cfg!(windows) { "windows" } else { "linux" }))
 }
 
-#[cfg(unix)]
-fn lock(config: &Config) -> Result<fs::File> {
-    use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
-    let file = fs::OpenOptions::new().read(true).write(true)
-        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK).open(&config.device)?;
-    // The helper uses a separate descriptor; this lock stays held for its lifetime.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    Ok(file)
-}
-
 pub fn run(config: &Config, protocol: &str) -> Result<()> {
     worker::emit(json!({"kind":"capabilities","raw_trace":false}))?;
     worker::emit(json!({"kind":"log","message":"SMA tramite YASDI: la libreria non espone una traccia TX/RX dei singoli byte."}))?;
@@ -34,8 +22,9 @@ pub fn run(config: &Config, protocol: &str) -> Result<()> {
         bail!("Componente SMA mancante: reinstallare il pacchetto completo del toolkit");
     }
     adapters::verify(config, false)?;
+    // The helper opens its own descriptor; this lock stays held for its lifetime.
     #[cfg(unix)]
-    let _lock = lock(config)?;
+    let _lock = fieldbus_core::serial::lock_device(&config.device)?;
     let own_folder;
     let folder = if let Some(path) = env::var_os("TOOLKIT_WORKER_TMP") {
         PathBuf::from(path)
@@ -74,6 +63,7 @@ pub fn run(config: &Config, protocol: &str) -> Result<()> {
         let parts: Vec<_> = line.split('|').collect();
         match parts.as_slice() {
             ["DEVICE", serial, name, model, ..] => {
+                let serial = if serial.is_empty() { "unknown" } else { serial };
                 if let Some(reading) = current.take() {
                     readings.push(reading);
                 }
@@ -95,7 +85,7 @@ pub fn run(config: &Config, protocol: &str) -> Result<()> {
                     }
                     let key = key.trim_matches('_');
                     let key = if key.is_empty() { "value" } else { key };
-                    let value = raw.parse::<f64>().map_or_else(|_| json!(raw), |value| json!(value));
+                    let value = raw.parse::<f64>().map_or_else(|_| json!(raw), number);
                     reading.values.insert(key.into(), value);
                 }
             }
@@ -126,4 +116,24 @@ pub fn run(config: &Config, protocol: &str) -> Result<()> {
         worker::reading(json!(unit), reading)?;
     }
     Ok(())
+}
+
+/// Integral readings stay integers, as YASDI prints them, without a decimal suffix.
+fn number(value: f64) -> serde_json::Value {
+    if value.is_finite() && value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {
+        json!(value as i64)
+    } else {
+        json!(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn integral_values_have_no_decimal_suffix() {
+        assert_eq!(super::number(1234.0).to_string(), "1234");
+        assert_eq!(super::number(-2.0).to_string(), "-2");
+        assert_eq!(super::number(12.5).to_string(), "12.5");
+        assert!(super::number(f64::NAN).is_null());
+    }
 }

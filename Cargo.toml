@@ -4,6 +4,9 @@ version = "0.0.0" # Private Cargo metadata. The release version is embedded by b
 edition = "2021"
 publish = false
 
+[workspace]
+members = ["vendor/fieldbus-core"]
+
 [[bin]]
 name = "Fieldbus-Toolkit"
 path = "src/main.rs"

@@ -42,7 +42,7 @@ impl Jobs {
         }
         let folder = tempfile::tempdir()?;
         let mut command = Command::new(env::current_exe()?);
-        command.arg("--worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        command.arg("--worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .env("TOOLKIT_WORKER_TMP", folder.path());
         let (mut child, tree) = ProcessTree::spawn(&mut command)?;
         let mut stdin = child.stdin.take().context("Canale di configurazione non disponibile")?;
@@ -58,16 +58,18 @@ impl Jobs {
         *state = State { id, config: Some(config), phase: "running", message: "Test in corso".into(), ..State::default() };
         drop(state);
         let stdout = child.stdout.take().expect("stdout del worker");
-        let jobs = self.clone();
-        let reader = thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let event = serde_json::from_str::<Value>(&line).unwrap_or_else(|_| json!({
-                    "kind":"log","message":line.chars().take(1000).collect::<String>()
-                }));
-                if event.is_object() {
+        let stderr = child.stderr.take().expect("stderr del worker");
+        // Worker events are JSON lines; any other output, including panics, becomes a log entry.
+        let readers = [Box::new(stdout) as Box<dyn std::io::Read + Send>, Box::new(stderr)].map(|stream| {
+            let jobs = self.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    let event = serde_json::from_str::<Value>(&line).ok().filter(Value::is_object).unwrap_or_else(|| json!({
+                        "kind":"log","message":line.chars().take(1000).collect::<String>()
+                    }));
                     jobs.event(event);
                 }
-            }
+            })
         });
 
         let jobs = self.clone();
@@ -96,7 +98,9 @@ impl Jobs {
                 drop(jobs.0.1.wait_timeout(state, interval));
             };
             drop(tree);
-            let _ = reader.join();
+            for reader in readers {
+                let _ = reader.join();
+            }
             drop(folder);
             let mut state = jobs.0.0.lock().unwrap();
             let (phase, message) = if stopped || state.cancelled {

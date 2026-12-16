@@ -126,3 +126,95 @@ pub fn read(
         Ok(payload.chunks_exact(2).map(|pair| json!(u16::from_be_bytes([pair[0], pair[1]]))).collect())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Device;
+
+    fn registers(request: &[u8]) -> Vec<u8> {
+        let (unit, function, count) = (request[0], request[1], u16::from_be_bytes([request[4], request[5]]));
+        let address = u16::from_be_bytes([request[2], request[3]]);
+        let mut body = vec![unit, function];
+        if function <= 2 {
+            body.push(u8::try_from(usize::from(count).div_ceil(8)).unwrap());
+            body.extend((0..usize::from(count).div_ceil(8)).map(|_| 0b0000_0101u8));
+        } else {
+            body.push(u8::try_from(count * 2).unwrap());
+            body.extend((0..count).flat_map(|offset| (address + offset).to_be_bytes()));
+        }
+        body
+    }
+
+    fn rtu(body: Vec<u8>) -> Vec<u8> {
+        let mut frame = body;
+        frame.extend(crc(&frame, 0xa001).to_le_bytes());
+        frame
+    }
+
+    #[test]
+    fn rtu_reads_registers_and_bits() {
+        let mut device = Device::new(|request| {
+            assert_eq!(crc(&request[..6], 0xa001).to_le_bytes(), request[6..]);
+            rtu(registers(request))
+        });
+        let block = Block { address: 10, count: 3 };
+        assert_eq!(read(&mut device, Transport::Rtu, 0, 7, 3, block).unwrap(), [json!(10), json!(11), json!(12)]);
+        assert_eq!(device.sent[0][..6], [7, 3, 0, 10, 0, 3]);
+        assert_eq!(read(&mut device, Transport::Rtu, 0, 7, 1, block).unwrap(), [json!(true), json!(false), json!(true)]);
+    }
+
+    #[test]
+    fn rtu_reports_exceptions_crc_and_wrong_unit() {
+        let block = Block { address: 0, count: 1 };
+        let mut exception = Device::new(|_| rtu(vec![7, 0x83, 2]));
+        assert_eq!(read(&mut exception, Transport::Rtu, 0, 7, 3, block).unwrap_err().to_string(), "Eccezione Modbus 2");
+        let mut corrupted = Device::new(|request| { let mut frame = rtu(registers(request)); frame[3] ^= 1; frame });
+        assert!(read(&mut corrupted, Transport::Rtu, 0, 7, 3, block).unwrap_err().to_string().contains("CRC"));
+        let mut other = Device::new(|request| { let mut body = registers(request); body[0] = 8; rtu(body) });
+        assert!(read(&mut other, Transport::Rtu, 0, 7, 3, block).is_err());
+        let mut silent = Device::new(|_| vec![]);
+        assert!(read(&mut silent, Transport::Rtu, 0, 7, 3, block).is_err());
+    }
+
+    #[test]
+    fn ascii_frames_use_lrc_and_skip_noise() {
+        let mut device = Device::new(|request| {
+            assert!(request.starts_with(b":") && request.ends_with(b"\r\n"));
+            let packet = hex::decode(&request[1..request.len() - 2]).unwrap();
+            assert_eq!(lrc(&packet), 0);
+            let mut body = registers(&packet);
+            body.push(lrc(&body));
+            [b"\x00noise".as_slice(), format!(":{}\r\n", hex::encode_upper(body)).as_bytes()].concat()
+        });
+        let values = read(&mut device, Transport::Ascii, 0, 7, 4, Block { address: 10, count: 3 }).unwrap();
+        assert_eq!(values, [json!(10), json!(11), json!(12)]);
+    }
+
+    #[test]
+    fn tcp_checks_the_transaction_header() {
+        let mut device = Device::new(|request| {
+            let body = registers(&request[6..]);
+            [&request[..4], &u16::try_from(body.len()).unwrap().to_be_bytes(), &body].concat()
+        });
+        let block = Block { address: 10, count: 2 };
+        assert_eq!(read(&mut device, Transport::Tcp, 0x1234, 7, 3, block).unwrap(), [json!(10), json!(11)]);
+        assert_eq!(device.sent[0][..6], [0x12, 0x34, 0, 0, 0, 6]);
+        let mut stale = Device::new(|request| {
+            let body = registers(&request[6..]);
+            [&[0xff, 0xff, 0, 0][..], &u16::try_from(body.len()).unwrap().to_be_bytes(), &body].concat()
+        });
+        assert!(read(&mut stale, Transport::Tcp, 1, 7, 3, block).is_err());
+    }
+
+    #[test]
+    fn write_functions_and_invalid_requests_are_never_sent() {
+        let mut device = Device::new(|_| unreachable!());
+        for (unit, function, block) in [(7, 5, Block { address: 0, count: 1 }), (7, 6, Block { address: 0, count: 1 }),
+            (7, 16, Block { address: 0, count: 1 }), (0, 3, Block { address: 0, count: 1 }),
+            (7, 3, Block { address: 0, count: 126 }), (7, 3, Block { address: 65535, count: 2 })] {
+            assert!(read(&mut device, Transport::Rtu, 0, unit, function, block).is_err());
+        }
+        assert!(device.sent.is_empty());
+    }
+}

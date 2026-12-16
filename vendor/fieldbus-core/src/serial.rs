@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serialport::{ClearBuffer, DataBits, Parity, SerialPort, SerialPortInfo, StopBits};
 use std::{io::{self, Read, Write}, time::Duration};
 
@@ -25,6 +25,32 @@ pub fn ports() -> Result<Vec<SerialPortInfo>> {
 }
 pub use serialport::SerialPortType;
 
+/// Exclusive advisory lock, released by the kernel when the process ends.
+///
+/// TIOCEXCL is not used: it outlives a killed worker while another descriptor
+/// keeps the TTY alive, blocking the next test on the same port.
+#[cfg(unix)]
+pub fn lock(fd: std::os::fd::RawFd) -> Result<()> {
+    if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::EWOULDBLOCK) {
+            anyhow::bail!("Porta seriale già in uso da un altro processo");
+        }
+        return Err(error).context("Blocco porta seriale non riuscito");
+    }
+    Ok(())
+}
+
+/// Opens and locks a device for a helper that uses its own descriptor.
+#[cfg(unix)]
+pub fn lock_device(device: &str) -> Result<std::fs::File> {
+    use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+    let file = std::fs::OpenOptions::new().read(true).write(true)
+        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK).open(device)?;
+    lock(file.as_raw_fd())?;
+    Ok(file)
+}
+
 pub fn open(settings: Settings<'_>) -> Result<Box<dyn Stream>> {
     let builder = serialport::new(settings.device, settings.baudrate)
         .data_bits(if settings.bits == 7 { DataBits::Seven } else { DataBits::Eight })
@@ -32,7 +58,11 @@ pub fn open(settings: Settings<'_>) -> Result<Box<dyn Stream>> {
         .stop_bits(if settings.stopbits == 2 { StopBits::Two } else { StopBits::One })
         .timeout(settings.timeout)
         .preserve_dtr_on_open();
+    #[cfg(unix)]
+    let builder = builder.exclusive(false);
     let mut channel = builder.open_native()?;
+    #[cfg(unix)]
+    lock(std::os::fd::AsRawFd::as_raw_fd(&channel))?;
     if settings.rts != "auto" {
         channel.write_request_to_send(settings.rts == "on")?;
     }

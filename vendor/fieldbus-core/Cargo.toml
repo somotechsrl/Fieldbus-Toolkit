@@ -9,3 +9,6 @@ anyhow = "1"
 hex = "0.4"
 serialport = { version = "4.7", default-features = false, features = ["usbportinfo-interface"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

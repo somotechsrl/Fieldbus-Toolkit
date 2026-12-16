@@ -125,6 +125,10 @@ fn registry_generation() -> Option<u64> {
 }
 
 pub fn verify(config: &Config, required: bool) -> Result<()> {
+    verify_with(config, required, ports)
+}
+
+fn verify_with(config: &Config, required: bool, ports: impl FnOnce() -> Result<Vec<Value>>) -> Result<()> {
     if config.transport == "tcp" {
         return Ok(());
     }
@@ -138,4 +142,33 @@ pub fn verify(config: &Config, required: bool) -> Result<()> {
         bail!("Adattatore rimosso o cambiato: aggiornare e selezionare la porta");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(token: &str) -> Config {
+        Config::parse(&json!({"driver":"modbus-generic","device":"COM7","adapter_token":token}), true).unwrap()
+    }
+
+    #[test]
+    fn replaced_or_removed_adapter_is_rejected() {
+        let present = || Ok(vec![json!({"device":"COM7","token":"b".repeat(64)})]);
+        assert!(verify_with(&config(&"a".repeat(64)), true, present).is_err());
+        assert!(verify_with(&config(&"a".repeat(64)), true, || Ok(vec![])).is_err());
+        assert!(verify_with(&config(&"b".repeat(64)), true, present).is_ok());
+    }
+
+    #[test]
+    fn serial_start_requires_an_identified_adapter() {
+        assert!(verify_with(&config(""), true, || unreachable!()).is_err());
+        assert!(verify_with(&config(""), false, || unreachable!()).is_ok());
+    }
+
+    #[test]
+    fn tcp_needs_no_adapter() {
+        let tcp = Config::parse(&json!({"driver":"modbus-generic","transport":"tcp","host":"127.0.0.1"}), true).unwrap();
+        assert!(verify_with(&tcp, true, || unreachable!()).is_ok());
+    }
 }
