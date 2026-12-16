@@ -6,6 +6,22 @@ per progetto». Voci più recenti in alto, in forma estesa; nessun segreto.
 
 ## Voci
 
+### 2026-12-16 — Pubblicazione della 0.1.14 su GitHub
+
+Su richiesta dell’utente («aggiorna i packages su GitHub») la 0.1.14 è stata
+pubblicata come release `v0.1.14` del repository pubblico dei pacchetti
+somotechsrl/Fieldbus-Tookit, quello controllato dall’avviso di aggiornamento
+dell’applicazione. Allegati: DEB, MSI, ZIP, manuali IT/EN e SHA256SUMS. Note
+di rilascio in italiano e in inglese, sullo stesso modello della 0.1.13. Prima
+della pubblicazione sono stati eseguiti nel container `windows_check`,
+`msi_check` con aggiornamento dalla 0.1.13 e `deb_usb_check`, tutti superati.
+I tre controlli vanno eseguiti come root nel container: con `-u` dell’utente
+fallisce la preparazione di Wine o del finto `/dev/ttyUSB`. Dopo la
+pubblicazione l’API `releases/latest` restituisce `v0.1.14` e i file
+scaricati corrispondono a SHA256SUMS. Inviati su somotechsrl/Fieldbus-Toolkit
+il ramo `main` (fino a f253d0d) e il tag annotato `v0.1.14` sul commit
+bf54441.
+
 ### 2026-12-16 — Release 0.1.14: ruolo «check» delle mappe Modbus-Maps
 
 L’utente ha chiesto di aggiornare l’installazione locale. La 0.1.13 era già

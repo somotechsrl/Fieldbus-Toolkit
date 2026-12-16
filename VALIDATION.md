@@ -183,5 +183,6 @@ Build con `tools/release.py` (70 test, manuali IT/EN, DEB, ZIP, MSI) e
 «check», 48 collegamenti `check`, 1280 scritture scartate, estensione
 `higeco-gwc` esclusa. Binario installato su una copia del database profili
 reale: migrazione 5 → 6, verifica e import da GitHub riusciti, nessuna
-violazione di chiave esterna. Nessuna modifica all'interfaccia; `windows_check`
-e `msi_check` non rieseguiti. Modbus-Maps è solo letto.
+violazione di chiave esterna. Nessuna modifica all'interfaccia. Prima della
+pubblicazione superati anche `windows_check`, `msi_check` (aggiornamento dalla
+0.1.13) e `deb_usb_check`. Modbus-Maps è solo letto.
