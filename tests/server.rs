@@ -11,6 +11,8 @@ fn local_session_is_required() {
     assert_eq!(server.request("GET", "/", None, &[]).0, 200);
     let (status, icon) = server.request("GET", "/favicon.svg", None, &[]);
     assert!(status == 200 && icon.starts_with(b"<svg"));
+    let (status, logo) = server.request("GET", "/studiorizzi-logo.png", None, &[]);
+    assert!(status == 200 && logo.starts_with(b"\x89PNG"));
     assert_eq!(server.request("GET", "/api/catalog", None, &[]).0, 403);
     assert_eq!(server.request("GET", "/api/catalog", None, &[("X-Toolkit-Token", "wrong")]).0, 403);
     let token = server.token.clone();

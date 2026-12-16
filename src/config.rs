@@ -133,13 +133,17 @@ impl Config {
     }
     pub fn unit_ids(&self) -> Result<Vec<u8>> {
         if self.driver()["legacy"]["protocol"] == "refusol" {
-            units(&self.units, 0, 31)
+            units(&self.units, 0, 31, "USS Refusol")
         } else {
-            units(&self.units, 1, 247)
+            units(&self.units, 1, 247, "Modbus")
         }
     }
     pub fn register_blocks(&self, merge: bool) -> Result<Vec<Block>> {
         blocks(&self.registers, merge)
+    }
+    /// The driver map is an upper bound of a device area (`modbus.extent = "auto"`).
+    pub fn auto_extent(&self) -> bool {
+        self.driver()["modbus"]["extent"] == "auto"
     }
     pub fn timeout(&self) -> Duration {
         Duration::from_millis(self.timeout_ms)
@@ -182,6 +186,19 @@ mod tests {
     }
 
     #[test]
+    fn device_areas_are_split_into_request_windows() {
+        let mut data = json!({"driver":"higeco-gwc","transport":"tcp","host":"127.0.0.1"});
+        let config = Config::parse(&data, true).unwrap();
+        assert!(config.auto_extent());
+        assert_eq!(config.register_blocks(true).unwrap().len(), 16);
+        data["driver"] = json!("modbus-generic");
+        data["registers"] = json!("0:126");
+        let config = Config::parse(&data, true).unwrap();
+        assert!(!config.auto_extent());
+        assert_eq!(config.register_blocks(true).unwrap(), [Block { address: 0, count: 125 }, Block { address: 125, count: 1 }]);
+    }
+
+    #[test]
     fn invalid_values_and_write_functions_are_refused() {
         for (key, value) in [
             ("units", json!("0")), ("units", json!("4-1")), ("units", json!("1,,2")), ("units", json!("248")),
@@ -189,7 +206,7 @@ mod tests {
             ("timeout_ms", json!(0)), ("budget_s", json!(181)), ("baudrate", json!(true)),
             ("baudrate", json!(-9600)), ("baudrate", json!(9600.5)),
             ("registers", json!("65535:2")), ("registers", json!("0:0")), ("registers", json!("-1:5")),
-            ("registers", json!("0:126")), ("registers", json!("")),
+            ("registers", json!("0:65537")), ("registers", json!("")),
             ("device", json!("")), ("device", json!("COM1\n")), ("rts", json!("invalid")), ("parity", json!("X")),
             ("transport", json!("udp")), ("adapter_token", json!("abc")), ("adapter_token", json!("A".repeat(64))),
         ] {

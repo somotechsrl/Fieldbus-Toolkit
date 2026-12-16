@@ -52,3 +52,13 @@ Il launcher Windows non è firmato digitalmente. Distribuire l’intera cartella
 - Wine 8 non fornisce `bcryptprimitives.dll` (ProcessPrng), richiesta dalla libreria standard Rust e presente in Windows 10/11: i controlli Windows aggiungono una DLL sostitutiva solo nel prefisso Wine di prova. Non è inclusa nei pacchetti; il collaudo su Windows fisico resta da eseguire.
 - I profili seriali salvati con versioni precedenti chiedono una volta di riselezionare l'adattatore (identità calcolata dal programma nativo).
 - Installazione locale aggiornata da 0.1.5 a 0.1.6: runtime Python rimosso, self-test superato, database profili esistente aperto senza migrazione, collegamento nei preferiti GNOME già presente con la nuova icona. Nessun adattatore o impianto interrogato.
+
+## Allineamento motore condiviso — 16 dicembre 2026 (non ancora rilasciato)
+
+- Motore allineato a NoWireOS-U `00d9294` (quattro commit dopo `125df82`), letto in sola lettura con `tools/refresh-shared-engine.py`, ora esteso a `driver_engine.py`. Hash in `vendor/provenance.json`; tabelle Aurora/Refusol invariate.
+- Indirizzi: espressione unica con etichetta (`Modbus`, `USS Refusol`), stessi messaggi del motore e limite di 2048 caratteri.
+- Registri: blocchi oltre 125 elementi divisi in finestre (`0:2000` diventa 16 richieste), mappa limitata a 4096 caratteri; prima venivano rifiutati.
+- Eccezioni Modbus con codice tipizzato: l'eccezione 2 non viene ritentata e, con `extent: auto`, chiude l'area con bisezione. Su TCP un'eccezione non forza più la riconnessione, perché la risposta è completa.
+- Catalogo: 62 mappe eseguibili, nuove `contrel-emm-simplified` (EMM µD3) e `higeco-gwc` (area float). Il decoder dei layout Higeco è un modulo dei server (`shared/drivers/higeco_gwc.py`) e non è portato: il Toolkit mostra i registri grezzi dell'area.
+- Interfaccia: logo Studio Rizzi in alto a sinistra su targhetta chiara; testata allineata al bordo delle schede (prima era calcolata su 1200 px mentre la pagina arriva a 1600).
+- 45 test `cargo test` superati, compresi bisezione, area che termina esattamente su una finestra, errori diversi dall'eccezione 2 e worker reale su un dispositivo TCP con area di 310 registri; interfaccia Chromium superata a 1440 e 390 pixel. Pacchetti non ricostruiti.

@@ -16,12 +16,19 @@ pub struct Retry {
 }
 
 impl Retry {
-    pub fn run<T>(self, mut operation: impl FnMut() -> Result<T>) -> Result<T> {
+    pub fn run<T>(self, operation: impl FnMut() -> Result<T>) -> Result<T> {
+        self.run_unless(operation, |_| false)
+    }
+
+    /// Retry, except on errors that another attempt cannot change.
+    pub fn run_unless<T>(self, mut operation: impl FnMut() -> Result<T>,
+                         permanent: impl Fn(&anyhow::Error) -> bool) -> Result<T> {
         for _ in 0..self.count {
-            if let Ok(value) = operation() {
-                return Ok(value);
+            match operation() {
+                Ok(value) => return Ok(value),
+                Err(error) if permanent(&error) => return Err(error),
+                Err(_) => thread::sleep(self.delay),
             }
-            thread::sleep(self.delay);
         }
         operation()
     }

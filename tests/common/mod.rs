@@ -168,7 +168,23 @@ impl Server {
         stream.read_to_end(&mut response).unwrap();
         let split = response.windows(4).position(|window| window == b"\r\n\r\n").unwrap();
         let status = std::str::from_utf8(&response[9..12]).unwrap().parse().unwrap();
-        (status, response[split + 4..].to_vec())
+        let head = String::from_utf8_lossy(&response[..split]).to_lowercase();
+        let mut body = response[split + 4..].to_vec();
+        if head.contains("transfer-encoding: chunked") {
+            // Large responses (the catalog) are sent in chunks.
+            let (mut data, mut rest) = (Vec::new(), &body[..]);
+            loop {
+                let line = rest.windows(2).position(|window| window == b"\r\n").unwrap();
+                let size = usize::from_str_radix(std::str::from_utf8(&rest[..line]).unwrap().trim(), 16).unwrap();
+                if size == 0 {
+                    break;
+                }
+                data.extend(&rest[line + 2..line + 2 + size]);
+                rest = &rest[line + 4 + size..];
+            }
+            body = data;
+        }
+        (status, body)
     }
 
     pub fn api(&self, path: &str, body: Option<Value>) -> (u16, Value) {
@@ -199,6 +215,11 @@ impl Drop for Server {
 
 /// A Modbus TCP device answering every request on one connection, or staying silent.
 pub fn tcp_device(silent: bool) -> (u16, JoinHandle<Vec<Vec<u8>>>) {
+    tcp_area(silent, u16::MAX)
+}
+
+/// TCP device whose readable area ends at `end`: later registers raise exception 2.
+pub fn tcp_area(silent: bool, end: u16) -> (u16, JoinHandle<Vec<Vec<u8>>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let thread = thread::spawn(move || {
@@ -214,7 +235,11 @@ pub fn tcp_device(silent: bool) -> (u16, JoinHandle<Vec<Vec<u8>>>) {
             }
             let address = u16::from_be_bytes([header[8], header[9]]);
             let count = u16::from_be_bytes([header[10], header[11]]);
-            let body = modbus_body(header[6], header[7], address, count);
+            let body = if u32::from(address) + u32::from(count) > u32::from(end) {
+                vec![header[6], header[7] | 0x80, 2]
+            } else {
+                modbus_body(header[6], header[7], address, count)
+            };
             let mut reply = header[..4].to_vec();
             reply.extend((body.len() as u16).to_be_bytes());
             reply.extend(body);

@@ -9,6 +9,23 @@ pub enum Transport {
     Tcp,
 }
 
+/// Exception reply of the device; the code is kept for the area reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Exception(pub u8);
+
+impl std::fmt::Display for Exception {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "Eccezione Modbus {}", self.0)
+    }
+}
+
+impl std::error::Error for Exception {}
+
+/// "Illegal data address" (exception 2): the end of a device area.
+pub fn illegal_address(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<Exception>() == Some(&Exception(2))
+}
+
 pub fn crc(bytes: &[u8], polynomial: u16) -> u16 {
     bytes.iter().fold(0xffffu16, |mut crc, byte| {
         crc ^= u16::from(*byte);
@@ -114,7 +131,7 @@ pub fn read(
         bail!("Indirizzo risposta Modbus non corrispondente");
     }
     if response[1] == (function | 0x80) {
-        bail!("Eccezione Modbus {}", response[2]);
+        return Err(Exception(response[2]).into());
     }
     if response[1] != function || usize::from(response[2]) != expected || response.len() != expected + 3 {
         bail!("Funzione o quantità risposta Modbus non valida");
@@ -169,6 +186,8 @@ mod tests {
         let block = Block { address: 0, count: 1 };
         let mut exception = Device::new(|_| rtu(vec![7, 0x83, 2]));
         assert_eq!(read(&mut exception, Transport::Rtu, 0, 7, 3, block).unwrap_err().to_string(), "Eccezione Modbus 2");
+        assert!(illegal_address(&read(&mut Device::new(|_| rtu(vec![7, 0x83, 2])), Transport::Rtu, 0, 7, 3, block).unwrap_err()));
+        assert!(!illegal_address(&read(&mut Device::new(|_| rtu(vec![7, 0x83, 3])), Transport::Rtu, 0, 7, 3, block).unwrap_err()));
         let mut corrupted = Device::new(|request| { let mut frame = rtu(registers(request)); frame[3] ^= 1; frame });
         assert!(read(&mut corrupted, Transport::Rtu, 0, 7, 3, block).unwrap_err().to_string().contains("CRC"));
         let mut other = Device::new(|request| { let mut body = registers(request); body[0] = 8; rtu(body) });

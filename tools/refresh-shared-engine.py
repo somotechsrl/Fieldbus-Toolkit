@@ -2,7 +2,8 @@
 """Refresh the shared engine inputs from a NoWireOS-U commit, read-only.
 
 The Rust engine in vendor/fieldbus-core is a port of the shared Python readers
-(modbus.py, legacy.py). This tool copies the catalog and YASDI sources, generates
+(modbus.py, legacy.py, and the register windows and area reading of
+driver_engine.py). This tool copies the catalog and YASDI sources, generates
 the protocol tables and records the commit and SHA-256 of every source used.
 It never modifies the NoWireOS-U checkout: files are read with `git show`.
 
@@ -21,6 +22,7 @@ ENGINE = 'targets/linux/src/nowireos_linux'
 SOURCES = {
     'modbus.py': (f'{ENGINE}/modbus.py', None),
     'legacy.py': (f'{ENGINE}/legacy.py', None),
+    'driver_engine.py': (f'{ENGINE}/driver_engine.py', None),
     'driver_catalog.json': (f'{ENGINE}/driver_catalog.json', 'fieldbus_toolkit/catalog.json'),
     'yasdi-src.zip': ('targets/teltonika/native/dist/yasdi-1.8.1build9-src.zip', 'vendor/yasdi-src.zip'),
     'yasdi_reader.c': ('targets/linux/deploy/yasdi_reader.c', 'vendor/yasdi_reader.c'),
@@ -67,7 +69,8 @@ def main():
         'source_project': 'NoWireOS-U',
         'commit': commit,
         'sha256': digests,
-        'note': ('vendor/fieldbus-core is a Rust port of modbus.py and legacy.py at this commit; '
+        'note': ('vendor/fieldbus-core is a Rust port of modbus.py, legacy.py and the register '
+                 'windows/area reading of driver_engine.py at this commit; '
                  'tables.rs is generated, catalog and YASDI sources are copied. '
                  'No NoWireOS runtime, service or configuration dependency.'),
     }

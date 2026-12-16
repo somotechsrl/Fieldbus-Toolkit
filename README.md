@@ -54,10 +54,17 @@ versioni precedenti chiedono una sola volta di riselezionare l’adattatore.
 
 ## Protocolli
 
-- Le 60 mappe Modbus eseguibili del catalogo incluso, più configurazione
+- Le 62 mappe Modbus eseguibili del catalogo incluso, più configurazione
   generica. RTU e ASCII su seriale; TCP solo verso l'IP impostato dall'operatore.
   Funzioni di lettura 01/02/03/04. Registri a base zero, blocchi
-  `indirizzo:quantità`, massimo 125 elementi per blocco. Nessuna funzione di scrittura.
+  `indirizzo:quantità`: come nel motore condiviso, i blocchi oltre 125 elementi
+  sono letti in finestre consecutive da 125 e quelli adiacenti vengono uniti
+  finché stanno in una richiesta. Nessuna funzione di scrittura.
+- Aree a estensione automatica (`extent: auto`, per esempio il gateway Higeco
+  GWC): la mappa è un limite superiore; la prima eccezione 2 (indirizzo non
+  valido) segna la fine dell'area, individuata per bisezione, e la parte leggibile
+  viene mostrata come registri grezzi. Le altre eccezioni restano errori e non
+  vengono ritentate inutilmente quando il dispositivo risponde con eccezione 2.
 - Aurora proprietario, 8N1: stato, misure DSP, energia e identificazione, con
   recupero di eco/rumore/CRC e ritentativi. I dati parziali restano consultabili.
 - Refusol USS su seriale, 8E1, indirizzi 0–31, usando la mappa condivisa esistente.
@@ -78,8 +85,9 @@ La traccia ha limiti di memoria dichiarati, con conservazione degli eventi recen
 ## Indipendenza e motore condiviso
 
 Il programma è scritto in Rust. `vendor/fieldbus-core` contiene i lettori
-Aurora, Refusol, Modbus e l'accesso seriale: è un porting dei lettori Python
-condivisi di NoWireOS-U, usato da interfaccia e worker senza copie nelle
+Aurora, Refusol, Modbus, le finestre registri e la lettura per area e l'accesso
+seriale: è un porting dei lettori Python condivisi di NoWireOS-U (`modbus.py`,
+`legacy.py` e la parte di lettura di `driver_engine.py`), usato da interfaccia e worker senza copie nelle
 schermate. `vendor/provenance.json` registra il commit di riferimento e lo
 SHA-256 di ogni sorgente usata. `tools/refresh-shared-engine.py <checkout>
 --commit <commit>` legge quel commit in sola lettura (`git show`), copia catalogo

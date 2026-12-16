@@ -118,6 +118,25 @@ fn tcp_reads_every_function_with_a_wire_trace() {
     }
 }
 
+/// `extent: auto` (Higeco GWC): the 2000-register map is an upper bound and the
+/// first "illegal data address" marks the end of the area, found by bisection.
+#[test]
+fn device_area_ends_at_the_first_illegal_address() {
+    let (port, device) = tcp_area(false, 310);
+    let events = run_worker(&json!({"driver":"higeco-gwc","transport":"tcp","host":"127.0.0.1","port":port,
+        "units":"1","timeout_ms":500}));
+    let frames = device.join().unwrap();
+    let rows = results(&events);
+    assert_eq!(rows[0]["error"], "", "{:?}", rows[0]);
+    let registers = rows[0]["registers"].as_array().unwrap();
+    assert_eq!(registers.len(), 310);
+    assert_eq!(registers.last().unwrap()["address"], 309);
+    // 3 windows, then bisection inside the third one; nothing after the end of the area.
+    let starts: Vec<_> = frames.iter().map(|frame| u16::from_be_bytes([frame[8], frame[9]])).collect();
+    assert!(starts.iter().all(|&start| start <= 250), "{starts:?}");
+    assert!(frames.len() <= 3 + 7, "{}", frames.len());
+}
+
 #[test]
 fn errors_are_reported_per_address_and_block() {
     let pty = Pty::serve(fixed(8), |request| {

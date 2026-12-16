@@ -12,6 +12,10 @@ try:
    context=browser.new_context(viewport={'width':width,'height':height});page=context.new_page();errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
    page.goto(url);expect(page.locator('#driver')).to_have_value('aurora-proprietary');page.wait_for_timeout(300)
    page.reload();expect(page.locator('#driver')).to_have_value('aurora-proprietary');assert page.locator('#driver option').count()>=60
+   logo=page.locator('header .site-logo');expect(logo).to_be_visible();assert logo.evaluate('(e)=>e.complete&&e.naturalWidth>0')
+   logo_box=logo.bounding_box();title_box=page.locator('header h1').bounding_box();header_box=page.locator('header').bounding_box()
+   assert logo_box['x']<=title_box['x'] and logo_box['y']<=title_box['y']+title_box['height'] and abs(logo_box['x']-page.locator('#configCard').bounding_box()['x'])<=1,(logo_box,title_box)
+   assert logo_box['width']>=130 and logo_box['height']<=title_box['height']+20
    firms=page.locator('#firm option').evaluate_all('(options)=>options.map(o=>o.value).filter(Boolean)')
    assert len(firms)==len(set(firms)) and len(firms)>1
    for firm in firms:

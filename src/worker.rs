@@ -4,7 +4,7 @@ use fieldbus_core::{
     legacy::{self, Reading, Retry},
     modbus::{self, Transport},
     serial::{self, Stream},
-    Block, Channel,
+    read_area, Block, Channel,
 };
 use serde_json::{json, Value};
 use std::{
@@ -199,22 +199,23 @@ fn run_modbus(config: &Config, frames: &mut Frames, retry: Retry) -> Result<()> 
         let mut words = BTreeMap::new();
         let mut errors = Vec::new();
         let mut wire = None;
-        for &block in &blocks {
-            let outcome = retry.run(|| {
-                if wire.is_none() {
-                    wire = Some(connect(config)?);
-                }
-                transaction = transaction.wrapping_add(1);
-                let mut tracer = Wire { stream: wire.take(), frames, timeout: config.timeout(),
-                    deadline: Instant::now(), received: Vec::new() };
-                let response = modbus::read(&mut tracer, transport, transaction, unit, config.function, block);
-                tracer.flush_trace();
-                // Reopen TCP after a failure so a delayed response cannot be read as the next reply.
-                if transport != Transport::Tcp || response.is_ok() {
-                    wire = Some(tracer.into_stream());
-                }
-                response
-            });
+        let windows = read_area(&blocks, config.auto_extent(), |block| retry.run_unless(|| {
+            if wire.is_none() {
+                wire = Some(connect(config)?);
+            }
+            transaction = transaction.wrapping_add(1);
+            let mut tracer = Wire { stream: wire.take(), frames: &mut *frames, timeout: config.timeout(),
+                deadline: Instant::now(), received: Vec::new() };
+            let response = modbus::read(&mut tracer, transport, transaction, unit, config.function, block);
+            tracer.flush_trace();
+            // Reopen TCP after a failure so a delayed response cannot be read as the next reply;
+            // an exception is a complete reply and keeps the connection.
+            if transport != Transport::Tcp || response.as_ref().map_or_else(|error| error.is::<modbus::Exception>(), |_| true) {
+                wire = Some(tracer.into_stream());
+            }
+            response
+        }, modbus::illegal_address), || ());
+        for (block, outcome) in windows {
             match outcome {
                 Ok(values) => words.extend(values.into_iter().enumerate().map(|(offset, value)| (block.address + offset as u16, value))),
                 Err(error) => errors.push((Some(block), format!("{error:#}"))),

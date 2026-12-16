@@ -1,12 +1,13 @@
 {
   "source_project": "NoWireOS-U",
-  "commit": "125df821e34ea71e58b55b6b410dc568165a7910",
+  "commit": "00d92944148de954e228d99d0bcd9f0c48059043",
   "sha256": {
-    "modbus.py": "a0bcbdd2a996119a61e6ad29d82ca86158fb8dec4b98d8ecd8a6fc3272847e47",
-    "legacy.py": "b9785ac1b291def4cd3645ca496278f6c40ace0508edda251f03b34fe52487bd",
-    "driver_catalog.json": "ee06aef0f6148e644d33c6206ee69dff5230064acc6c803dea13e99f8eb8a3e1",
+    "modbus.py": "efa129487186da8377723a7f13ba405ef4f7169fd8e2e43074a06cf40e3dff99",
+    "legacy.py": "d48eb3eb1ea40423b7e7535a346c03b12487289af1341045e0aeb7bf8b4edfc5",
+    "driver_engine.py": "43631f196a7f0edb4820a7923695d9ac2f5b25364c761eced38a72889033e3d3",
+    "driver_catalog.json": "4a633e6cf44bbcd706bbaa410387f6b98c4e3c7abb262ac783e600981a04a14c",
     "yasdi-src.zip": "38b77b96f892d5e81e337ae97b77e8041e3ad58b8aed320fd6badd76c6c96c85",
     "yasdi_reader.c": "6b8a5b43cfcf6073afd47431d5abf2bfa2a32d4f69e5c5f065d0da15874b4346"
   },
-  "note": "vendor/fieldbus-core is a Rust port of modbus.py and legacy.py at this commit; tables.rs is generated, catalog and YASDI sources are copied. No NoWireOS runtime, service or configuration dependency."
+  "note": "vendor/fieldbus-core is a Rust port of modbus.py, legacy.py and the register windows/area reading of driver_engine.py at this commit; tables.rs is generated, catalog and YASDI sources are copied. No NoWireOS runtime, service or configuration dependency."
 }

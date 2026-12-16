@@ -114,6 +114,7 @@ impl App {
                 "/" => return Ok(Body::text("text/html", include_str!("../fieldbus_toolkit/web/index.html"))),
                 "/app.js" => return Ok(Body::text("text/javascript", include_str!("../fieldbus_toolkit/web/app.js"))),
                 "/style.css" => return Ok(Body::text("text/css", include_str!("../fieldbus_toolkit/web/style.css"))),
+                "/studiorizzi-logo.png" => return Ok(Body::text("image/png", &include_bytes!("../fieldbus_toolkit/web/studiorizzi-logo.png")[..])),
                 "/favicon.svg" => return Ok(Body::text("image/svg+xml", include_str!("../packaging/icon/fieldbus-toolkit.svg"))),
                 _ => (),
             }
