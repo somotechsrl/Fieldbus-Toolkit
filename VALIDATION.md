@@ -96,3 +96,13 @@ traccia, «Aggiorna DB Modbus» e il manuale operativo.
 - Nessun adattatore, impianto o GitHub reale interrogato: il repository
   Modbus-Maps non esiste ancora, la verifica delle mappe è provata con un
   finto GitHub locale.
+
+## Release 0.1.9 — 16 dicembre 2026
+
+Le mappe Modbus si scaricano dalle release pubbliche di `somotechsrl/Modbus-Maps`,
+senza chiave di accesso. Build con `tools/release.py`, controlli `deb_check`,
+`deb_usb_check`, `windows_check`, `msi_check` (con aggiornamento) superati;
+installazione locale 0.1.9 con self-test OK. Il pacchetto della bozza
+Modbus-Maps (80 mappe) è stato verificato e importato da questa versione
+tramite un GitHub simulato in locale; la prova su GitHub reale segue la prima
+release del repository.
