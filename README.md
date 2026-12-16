@@ -77,8 +77,14 @@ versioni precedenti chiedono una sola volta di riselezionare l’adattatore.
 I profili privi di mappa eseguibile o non seriali (JSON/IEC non implementati)
 non vengono presentati come protocolli supportati. Le mappe sono una fotografia
 verificabile del catalogo; la compatibilità con il firmware reale va collaudata.
-Solo il profilo GoodWe con decoder incluso mostra i nomi/scalature dichiarati;
-gli altri profili conservano gli indirizzi e i valori grezzi, senza unità inventate.
+I profili con decoder nel catalogo (oggi GoodWe) mostrano nomi, unità e scale
+dichiarati; gli altri conservano indirizzi e valori grezzi, senza unità inventate.
+Tipi dei campi con la stessa semantica del postprocessore dei server (IOTGate):
+`unsigned`/`signed` a 16 bit, `ulong`/`slong` a 32 bit (anche `_cdab`, parola
+bassa per prima), `uint64`/`int64`, `float` con ordine `abcd`/`badc`/`cdab`/`dcba`
+e `string`. Per convenzione storica dei server la sequenza di byte scelta è letta
+little-endian: un float IEEE-754 con parola alta per prima è `float_dcba`. I tipi
+sconosciuti e i valori non finiti non vengono mostrati.
 RTS e DTR sono configurabili per Aurora/Modbus/Refusol; SMA li gestisce tramite YASDI.
 La traccia ha limiti di memoria dichiarati, con conservazione degli eventi recenti.
 

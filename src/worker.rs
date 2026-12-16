@@ -152,6 +152,68 @@ pub fn reading(unit: Value, reading: Reading) -> Result<()> {
     result(unit, values, vec![], reading.errors.into_iter().map(|message| (None, message)).collect())
 }
 
+/// A decoded register value before scaling.
+#[derive(Debug, PartialEq)]
+enum Number {
+    Integer(i128),
+    Float(f64),
+}
+
+/// Value types of the catalog decoders, with the semantics of the server
+/// postprocessor (IOTGate `modbus_postprocessor`) so that both show the same value.
+/// `regs` lists the words in significance order, even when not contiguous.
+fn number(kind: &str, words: &[u16]) -> Option<Number> {
+    let need = |count: usize| (words.len() >= count).then(|| &words[..count]);
+    let join = |words: &[u16]| words.iter().fold(0u64, |value, &word| (value << 16) | u64::from(word));
+    let signed = |value: u64, bits: u32| {
+        let value = i128::from(value);
+        if value >= 1 << (bits - 1) { value - (1 << bits) } else { value }
+    };
+    Some(match kind {
+        "unsigned" | "word" | "uword" | "ushort" => Number::Integer(need(1)?[0].into()),
+        "signed" | "int" | "sword" | "sshort" => Number::Integer(signed(need(1)?[0].into(), 16)),
+        "ulong" | "dword" | "long" | "sdword" | "slong" | "ulong_cdab" | "dword_cdab" | "long_cdab" | "slong_cdab" => {
+            let pair = need(2)?;
+            let value = if kind.ends_with("_cdab") { join(&[pair[1], pair[0]]) } else { join(pair) };
+            Number::Integer(if matches!(kind, "long" | "sdword" | "slong" | "long_cdab" | "slong_cdab") {
+                signed(value, 32)
+            } else {
+                value.into()
+            })
+        }
+        "uint64" => Number::Integer(join(need(4)?).into()),
+        "int64" => Number::Integer(signed(join(need(4)?), 64)),
+        kind if kind.starts_with("float") => {
+            let bytes: Vec<u8> = need(2)?.iter().flat_map(|word| word.to_be_bytes()).collect();
+            // As in the server, the selected byte sequence is read little-endian:
+            // an IEEE-754 value with the high word first is `float_dcba`.
+            let order = match kind.strip_prefix("float_").unwrap_or("abcd") {
+                "badc" => [1, 0, 3, 2],
+                "cdab" => [2, 3, 0, 1],
+                "dcba" => [3, 2, 1, 0],
+                _ => [0, 1, 2, 3],
+            };
+            let value = f32::from_le_bytes(order.map(|index| bytes[index]));
+            // Shortest f32 text: 49.9 stays 49.9 instead of 49.900001525878906.
+            Number::Float(value.is_finite().then(|| value.to_string().parse().ok())??)
+        }
+        _ => return None,
+    })
+}
+
+/// Integer readings with integer factors stay integers, as the catalog defines them.
+fn scaled(value: Number, factor: &Value) -> Option<Value> {
+    let factor_integer = if factor.is_null() { Some(1) } else { factor.as_i64() };
+    let factor_float = factor_integer.map_or_else(|| factor.as_f64(), |factor| Some(factor as f64))?;
+    let value = match (value, factor_integer) {
+        (Number::Integer(value), Some(factor)) => value.checked_mul(factor.into())
+            .and_then(|value| i64::try_from(value).ok()).map_or_else(|| json!(value as f64 * factor_float), |value| json!(value)),
+        (Number::Integer(value), None) => json!(value as f64 * factor_float),
+        (Number::Float(value), _) => json!(value * factor_float),
+    };
+    value.as_f64().is_some_and(f64::is_finite).then_some(value)
+}
+
 fn decode(config: &Config, words: &BTreeMap<u16, Value>) -> Vec<Value> {
     let driver = config.driver();
     let fields = driver["modbus"]["decoder"]["fields"].as_array();
@@ -161,19 +223,12 @@ fn decode(config: &Config, words: &BTreeMap<u16, Value>) -> Vec<Value> {
                 let address = u16::try_from(address.as_u64()?).ok()?;
                 u16::try_from(words.get(&address)?.as_u64()?).ok()
             }).collect::<Option<Vec<_>>>()?;
-            let value = if field["type"] == "string" {
+            let value = if matches!(field["type"].as_str(), Some("string" | "ascii")) {
                 let text: String = raw.into_iter().flat_map(u16::to_be_bytes)
                     .map(|byte| if byte.is_ascii() { char::from(byte) } else { '\u{fffd}' }).collect();
                 json!(text.trim_matches(['\0', ' ']))
             } else {
-                let integer = raw.into_iter().fold(0u128, |value, word| (value << 16) | u128::from(word));
-                let factor = &field["factor"];
-                // Integer factors keep integer readings, as the catalog defines them.
-                match if factor.is_null() { Some(1) } else { factor.as_i64() } {
-                    Some(factor) => i128::try_from(integer).ok().and_then(|value| value.checked_mul(i128::from(factor)))
-                        .and_then(|value| i64::try_from(value).ok()).map_or_else(|| json!(integer as f64 * factor as f64), |value| json!(value)),
-                    None => json!(integer as f64 * factor.as_f64().unwrap_or(1.)),
-                }
+                scaled(number(field["type"].as_str()?, &raw)?, &field["factor"])?
             };
             Some(json!({"field":field["output"].as_str().filter(|name| !name.is_empty()).unwrap_or(field["name"].as_str()?),
                 "value":value,"unit":field["unit"].as_str().unwrap_or("")}))
@@ -309,6 +364,32 @@ mod tests {
     #[test]
     fn windows_access_denied_is_a_permission_problem() {
         assert_eq!(diagnostics(&[(None, "Accesso negato. (os error 5)".into())])[0]["code"], "permission");
+    }
+
+    #[test]
+    fn decoder_types_match_the_server_postprocessor() {
+        use Number::*;
+        assert_eq!(number("unsigned", &[0xFFFE]), Some(Integer(65534)));
+        assert_eq!(number("signed", &[0xFFFE]), Some(Integer(-2)));
+        assert_eq!(number("ulong", &[0xFFFF, 0xFFFE]), Some(Integer(0xFFFF_FFFE)));
+        assert_eq!(number("slong", &[0xFFFF, 0xFFFE]), Some(Integer(-2)));
+        assert_eq!(number("long_cdab", &[0xFFFE, 0xFFFF]), Some(Integer(-2)));
+        assert_eq!(number("ulong_cdab", &[0x0002, 0x0001]), Some(Integer(0x0001_0002)));
+        assert_eq!(number("uint64", &[0, 0, 1, 0]), Some(Integer(65536)));
+        assert_eq!(number("int64", &[0xFFFF; 4]), Some(Integer(-1)));
+        // IEEE-754 1.0 and 49.9 with the high word first are `float_dcba` in the server.
+        assert_eq!(number("float_dcba", &[0x3F80, 0x0000]), Some(Float(1.0)));
+        assert_eq!(number("float_dcba", &[0x4247, 0x999A]), Some(Float(49.9)));
+        assert_eq!(number("float_badc", &[0x0000, 0x3F80]), Some(Float(1.0)));
+        assert_eq!(number("float", &[0x0000, 0x803F]), Some(Float(1.0)));
+        assert_eq!(number("float_cdab", &[0x803F, 0x0000]), Some(Float(1.0)));
+        assert_eq!(number("float_dcba", &[0x7FC0, 0x0000]), None, "NaN");
+        assert_eq!(number("slong", &[1]), None, "parola mancante");
+        assert_eq!(number("bcd", &[1]), None, "tipo sconosciuto");
+        assert_eq!(scaled(Integer(-2), &json!(10)), Some(json!(-20)));
+        assert_eq!(scaled(Integer(-25), &json!(0.1)), Some(json!(-2.5)));
+        assert_eq!(scaled(Float(49.9), &Value::Null), Some(json!(49.9)));
+        assert_eq!(scaled(Float(1.5), &json!(1000)), Some(json!(1500.0)));
     }
 
     #[test]
