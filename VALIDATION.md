@@ -138,3 +138,13 @@ esterna, `profiles.quick`), migrazioni da 0, 1 e 2.
 - `browser_check` superato a 1440 e 390 px: casella disattivata senza
   collegamento, valori della mappa rapida e ripristino, nessuno spostamento di
   scheda, barra di stato e riga comandi, casella 16×16 e «i» circolare.
+
+## Release 0.1.11 — 16 dicembre 2026
+
+Check rapido. Build con `tools/release.py` (61 test, manuali IT/EN, DEB, ZIP,
+MSI), `deb_check`, `deb_usb_check`, `windows_check`, `msi_check` (anche
+aggiornamento) superati; installazione locale 0.1.11 con self-test OK.
+Verifica e importazione della release reale Modbus-Maps `v2026.12.16.2`
+(118 mappe, 45 driver con mappa rapida); check rapido di `sungrow-default` su
+dispositivo TCP simulato: una sola richiesta (funzione 4, 4989:22), 7 campi
+decodificati. Modbus-Maps è solo letto: nessuna scrittura dal Toolkit.
