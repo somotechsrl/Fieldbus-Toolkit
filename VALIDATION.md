@@ -172,3 +172,16 @@ dispositivo TCP: registri e bobine sulla stessa connessione, campi decodificati.
 Chromium a 1440 e 390 pixel (IT/EN) sul binario di release: circolino «i» dei
 campi 22×22 px, righe su una linea, avviso orario senza ripetizioni né sopra un
 test in corso, barra di stato 64/80 px invariata. Modbus-Maps è solo letto.
+
+## Release 0.1.14 — 16 dicembre 2026
+
+Correzione: il pacchetto Modbus-Maps `v2026.12.16.17` marca le mappe di check
+rapido con `role: "check"` e la 0.1.13 lo rifiutava («chiave non supportata:
+role»). Il ruolo è ora validato e salvato in `catalog_maps.role` (schema v6).
+Build con `tools/release.py` (70 test, manuali IT/EN, DEB, ZIP, MSI) e
+`deb_check` superati. Pacchetto reale verificato: 121 mappe, 45 con ruolo
+«check», 48 collegamenti `check`, 1280 scritture scartate, estensione
+`higeco-gwc` esclusa. Binario installato su una copia del database profili
+reale: migrazione 5 → 6, verifica e import da GitHub riusciti, nessuna
+violazione di chiave esterna. Nessuna modifica all'interfaccia; `windows_check`
+e `msi_check` non rieseguiti. Modbus-Maps è solo letto.
