@@ -15,6 +15,7 @@ import ast
 import hashlib
 import json
 import pathlib
+import re
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -50,6 +51,17 @@ def tables(legacy):
     return '\n'.join(lines) + '\n'
 
 
+def github(source):
+    """HTTPS address of the checkout's GitHub origin, if it has one."""
+    try:
+        url = subprocess.check_output(['git', '-C', str(source), 'remote', 'get-url', 'origin'],
+                                      text=True, stderr=subprocess.DEVNULL).strip()
+    except subprocess.CalledProcessError:
+        return None
+    match = re.fullmatch(r'(?:git@github\.com:|https://github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?', url)
+    return f'https://github.com/{match.group(1)}' if match else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('source', type=pathlib.Path, help='checkout di NoWireOS-U')
@@ -65,9 +77,14 @@ def main():
             (ROOT / destination).write_bytes(data)
         if name == 'legacy.py':
             (ROOT / 'vendor/fieldbus-core/src/tables.rs').write_text(tables(data.decode('utf-8')))
+    repository = github(options.source)
     provenance = {
         'source_project': 'NoWireOS-U',
+        'repository': repository,
         'commit': commit,
+        'commit_url': f'{repository}/commit/{commit}' if repository else None,
+        'files': {name: f'{repository}/blob/{commit}/{path}' if repository else path
+                  for name, (path, _) in SOURCES.items()},
         'sha256': digests,
         'note': ('vendor/fieldbus-core is a Rust port of modbus.py, legacy.py and the register '
                  'windows/area reading of driver_engine.py at this commit; '
