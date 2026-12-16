@@ -180,3 +180,45 @@ fn manual_is_served_only_when_installed() {
     assert_eq!(status, 404, "the development build has no installed manual");
     assert!(String::from_utf8_lossy(&body).contains("Manuale non installato"));
 }
+
+#[test]
+fn messages_follow_the_requested_language() {
+    let server = Server::start();
+    let (status, body) = server.request("GET", "/i18n.json", None, &[]);
+    assert_eq!(status, 200, "the catalogs load before the session");
+    let catalogs: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(catalogs["source"], "it");
+    let codes: Vec<&str> = catalogs["languages"].as_array().unwrap().iter().map(|language| language["code"].as_str().unwrap()).collect();
+    assert_eq!(codes[0], "it");
+    assert!(codes.contains(&"en"));
+    assert_eq!(catalogs["messages"]["en"]["Avvia test"], "Start test");
+    let (_, body) = server.request("GET", "/manuale?lang=en", None, &[]);
+    assert!(String::from_utf8_lossy(&body).contains("Manual not installed"));
+    let (_, body) = server.request("GET", "/api/catalog", None, &[("X-Toolkit-Lang", "en")]);
+    assert!(String::from_utf8_lossy(&body).contains("Invalid local session"));
+    let english = [("X-Toolkit-Token", server.token.as_str()), ("X-Toolkit-Lang", "en")];
+    let (status, body) = server.request("POST", "/api/save", Some(&json!({"name":"X","config":{"driver":"nessuno"}})), &english);
+    assert_eq!(status, 400);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["error"], "Driver not available");
+    let unknown = [("X-Toolkit-Token", server.token.as_str()), ("X-Toolkit-Lang", "zz")];
+    let (_, body) = server.request("POST", "/api/save", Some(&json!({"name":"X","config":{"driver":"nessuno"}})), &unknown);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["error"], "Driver non disponibile", "unknown languages fall back to Italian");
+}
+
+#[test]
+fn english_export_translates_headers_units_and_errors() {
+    let server = Server::start();
+    let (port, device) = tcp_device(false);
+    let (status, started) = server.api("/api/start", Some(json!({"driver":"modbus-generic","transport":"tcp","host":"127.0.0.1",
+        "port":port,"units":"5","registers":"10:3","budget_s":5})));
+    assert_eq!(status, 200, "{started}");
+    assert_eq!(server.wait()["state"], "done");
+    device.join().unwrap();
+    let (_, csv) = server.request("GET", "/api/export", None, &[("X-Toolkit-Token", &server.token), ("X-Toolkit-Lang", "en")]);
+    let csv = String::from_utf8(csv).unwrap();
+    assert!(csv.starts_with("\u{feff}Address,Field,Value,Unit,Error"), "{csv}");
+    assert!(csv.contains(",register,"), "{csv}");
+    let (_, state) = server.request("GET", "/api/state?cursor=0", None, &[("X-Toolkit-Token", &server.token), ("X-Toolkit-Lang", "en")]);
+    let state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+    assert_eq!(state["message"], "Test completed; port released", "{state}");
+}

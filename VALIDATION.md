@@ -106,3 +106,14 @@ installazione locale 0.1.9 con self-test OK. Il pacchetto della bozza
 Modbus-Maps (80 mappe) è stato verificato e importato da questa versione
 tramite un GitHub simulato in locale; la prova su GitHub reale segue la prima
 release del repository.
+
+## Italiano e inglese — 16 dicembre 2026
+
+Interfaccia e manuale bilingui tramite cataloghi: `fieldbus_toolkit/i18n/<lingua>.json`
+per il programma, `docs/manuale/i18n/<lingua>.json` per il manuale. Una nuova
+lingua si aggiunge con un file per catalogo, senza modificare il codice.
+
+- `cargo test`: 58 test superati (motore 11, unitari 29, server 11, worker 7).
+- `browser_check` superato a 1440 e 390 px, anche con l'interfaccia in inglese.
+- Manuali IT ed EN (HTML e PDF) generati con schermate reali nella rispettiva
+  lingua; stesse 161 chiavi e stessi segnaposto nei due cataloghi.

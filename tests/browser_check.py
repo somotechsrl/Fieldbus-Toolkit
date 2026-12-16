@@ -4,15 +4,86 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 command=[os.environ['TOOLKIT_BINARY']]
 # Maps repository unreachable on purpose: the check must fail cleanly, without network access.
 process=subprocess.Popen(command+['--no-browser'],cwd=ROOT,stdout=subprocess.PIPE,text=True,env={**os.environ,'FIELDBUS_MAPS_REPOSITORY':'http://127.0.0.1:9'})
+def rect(page,selector):return page.locator(selector).evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}')
+def header_controls(page):
+ # Language selector, manual and quit: same height, aligned on one line.
+ boxes=[page.locator(f'#{name}').bounding_box() for name in ['lang','manual','quit']]
+ assert all(abs(b['height']-36)<0.5 for b in boxes),boxes
+ assert max(b['y'] for b in boxes)-min(b['y'] for b in boxes)<0.5,boxes
+def unbroken(page):
+ # No visible button wraps or overflows its text.
+ broken=page.evaluate('''()=>[...document.querySelectorAll('button,a.button')].filter(e=>e.offsetParent&&!e.classList.contains('info')).filter(e=>e.scrollWidth>e.clientWidth+1||e.getBoundingClientRect().height>37).map(e=>e.id||e.textContent)''')
+ assert not broken,broken
+def italian_left(page):
+ # Italian texts of the catalog still on the page (text nodes and attributes, hidden dialogs included).
+ catalogs=page.evaluate("fetch('/i18n.json').then(r=>r.json())");italian=catalogs['messages']['it'];english=catalogs['messages']['en']
+ texts=page.evaluate('''()=>{const out=[],walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);for(let n;(n=walker.nextNode());)if(!n.parentElement.closest('script'))out.push(n.nodeValue);for(const e of document.querySelectorAll('[data-help],[aria-label],[placeholder],[title]'))for(const a of ['data-help','aria-label','placeholder','title'])if(e.getAttribute(a))out.push(e.getAttribute(a));return out}''')
+ found=set()
+ for key in italian:
+  if english[key]==key:continue
+  for piece in re.split(r'\{\w+\}',key):
+   piece=piece.strip(' ·:()')
+   if len(piece)<4 or piece in english[key]:continue
+   pattern=re.compile(r'(?<!\w)'+re.escape(piece)+r'(?!\w)')
+   found.update(text.strip() for text in texts if pattern.search(text))
+ return sorted(found)
+def english(page,width,fresh):
+ status=rect(page,'#status');results=rect(page,'#resultsCard');config=rect(page,'#configCard')
+ page.locator('#lang').select_option('en')
+ expect(page.locator('html')).to_have_attribute('lang','en');expect(page.locator('#start')).to_have_text('Start test')
+ expect(page.locator('#manual')).to_have_attribute('href','/manuale?lang=en');expect(page.locator('#manual')).to_have_text('Manual')
+ expect(page.locator('#status')).to_have_text('Profile loaded')
+ # The switch reloads the results from the server (none here): only sizes are comparable.
+ assert rect(page,'#status')[:2]==status[:2] and rect(page,'#configCard')==config,(rect(page,'#status'),status,rect(page,'#configCard'),config)
+ page.reload();expect(page.locator('#driver')).to_have_value('aurora-proprietary');expect(page.locator('#legend > span').first).to_be_visible()
+ expect(page.locator('#lang')).to_have_value('en');expect(page.locator('#status')).to_have_text('Ready. Select an adapter and configure the device.')
+ expect(page.locator('#mapsInfo')).to_have_text(re.compile(r'^Maps: Built-in · \d+$'));expect(page.locator('#firm option').first).to_have_text('All manufacturers')
+ header_controls(page);unbroken(page)
+ # Same layout as the fresh Italian page: English labels do not grow the configuration or the status bar.
+ # (the results card follows its legend, shorter in English on mobile).
+ assert rect(page,'#configCard')==fresh['#configCard'] and rect(page,'#status')[:3]==fresh['#status'][:3],(rect(page,'#configCard'),rect(page,'#status'),fresh)
+ status=rect(page,'#status')
+ assert page.evaluate('document.documentElement.scrollWidth')<=width
+ left=italian_left(page);assert not left,left
+ page.screenshot(path=str(ROOT/'build'/f'ui-{width}-en.png'),full_page=True)
+ page.locator('#updateMaps').click();expect(page.locator('#mapsDialog')).to_be_visible();expect(page.locator('#mapsChanges')).to_contain_text('Check on GitHub')
+ page.locator('#mapsCheck').click();expect(page.locator('#status')).to_have_class(re.compile('error'));expect(page.locator('#status')).to_contain_text('GitHub not reachable')
+ assert rect(page,'#status')==status;unbroken(page)
+ heights={page.locator(f'#{name}').bounding_box()['height'] for name in ['mapsCheck','mapsImport','mapsEmbedded','closeMaps']};assert len(heights)==1,heights
+ assert page.locator('#mapsDialog').evaluate('(e)=>e.scrollWidth<=e.clientWidth')
+ page.screenshot(path=str(ROOT/'build'/f'maps-{width}-en.png'))
+ page.locator('#closeMaps').click()
+ # Results as the server sends them in English; the page translates its own words and raw units.
+ page.evaluate("""()=>{const ok=u=>({unit:u,values:[{field:'10',value:10,unit:'registro'},{field:'11',value:11.5,unit:'registro'}],error:'',diagnostics:[]});
+  testConfig={driver:'modbus-generic',transport:'rtu',device:'/dev/ttyUSB0',units:'1,2,3,4,5'};jobState='timeout';pagers.results.page=0;clearInterval(timer);
+  records=[ok(1),{unit:2,values:[],error:'Register 10, count 2: Response timeout',diagnostics:[{code:'read',title:'Read failed',hint:'Check the parameters.',message:'Response timeout',blocks:[{address:10,count:2}]}]},
+   {...ok(3),error:'Register 20, count 1: Modbus exception 2',diagnostics:[{code:'read',title:'Read failed',hint:'Check the parameters.',message:'Modbus exception 2',blocks:[{address:20,count:1}]}]},ok(4)];render()}""")
+ expect(page.locator('#resultsHead th').first).to_have_text('Address');expect(page.locator('#devices')).to_have_text('5 addresses')
+ expect(page.locator('#counts')).to_have_text(re.compile(r'2 OK\s*2 errors \(1 partial\)\s*1 not read'))
+ expect(page.locator('#legend')).to_contain_text('OK · all blocks read');unbroken(page)
+ for row in range(5):assert page.locator('#results tr').nth(row).bounding_box()['height']<=40
+ assert rect(page,'#status')[:3]==status[:3]
+ left=italian_left(page);assert not left,left
+ page.screenshot(path=str(ROOT/'build'/f'summary-{width}-en.png'),full_page=True)
+ page.locator('#results tr').nth(2).locator('.info').focus();page.keyboard.press('Enter')
+ expect(page.locator('#helpTitle')).to_have_text('Address 3');expect(page.locator('.address-outcome')).to_contain_text('Partial · 2 fields read')
+ expect(page.locator('#help .address-values tbody tr').nth(1)).to_contain_text('11.5');expect(page.locator('#help .address-values tbody tr').nth(1)).to_contain_text('register')
+ expect(page.locator('#help .diagnostic-blocks li')).to_have_text('Register 20 · count 1');expect(page.locator('.diagnostic-context')).to_contain_text('Connection')
+ assert page.locator('#help').evaluate('(e)=>e.scrollWidth<=e.clientWidth')
+ left=italian_left(page);assert not left,left
+ page.screenshot(path=str(ROOT/'build'/f'summary-popup-{width}-en.png'))
+ page.keyboard.press('Escape');expect(page.locator('#help')).not_to_be_visible()
 try:
  line=process.stdout.readline().strip();assert line.startswith('READY '),line
  url=line[6:];base,token=url.split('/#');base+='/'
  with sync_playwright() as p:
   browser=p.chromium.launch(headless=True,args=['--no-sandbox'])
   for width,height in [(1440,1000),(390,844)]:
-   context=browser.new_context(viewport={'width':width,'height':height});page=context.new_page();errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
+   context=browser.new_context(viewport={'width':width,'height':height},locale='it-IT');page=context.new_page();errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
+   page.on('console',lambda message:errors.append(message.text) if 'i18n' in message.text else None)
    page.goto(url);expect(page.locator('#driver')).to_have_value('aurora-proprietary');page.wait_for_timeout(300)
    page.reload();expect(page.locator('#driver')).to_have_value('aurora-proprietary');assert page.locator('#driver option').count()>=60
+   expect(page.locator('#lang')).to_have_value('it');header_controls(page);fresh={name:rect(page,name) for name in ['#configCard','#status']}
    logo=page.locator('header .site-logo');expect(logo).to_be_visible();assert logo.evaluate('(e)=>e.complete&&e.naturalWidth>0')
    logo_box=logo.bounding_box();title_box=page.locator('header h1').bounding_box();header_box=page.locator('header').bounding_box()
    assert logo_box['x']<=title_box['x'] and logo_box['y']<=title_box['y']+title_box['height'] and abs(logo_box['x']-page.locator('#configCard').bounding_box()['x'])<=1,(logo_box,title_box)
@@ -124,10 +195,14 @@ try:
    page.evaluate("jobState='running';records=records.slice(0,2);render()")
    expect(page.locator('#counts')).to_contain_text('3 in attesa')
    expect(page.locator('#results tr').nth(4)).to_contain_text('In attesa')
+   english(page,width,fresh)
    # Per-launch token and Origin checks apply even to local malicious pages.
    denied=context.request.post(base+'api/stop',data={},headers={'X-Toolkit-Token':'wrong'});assert denied.status==403
    denied=context.request.post(base+'api/stop',data={},headers={'X-Toolkit-Token':token,'Origin':'http://evil.example'});assert denied.status==403
    context.close();print('Browser validation passed:',width,flush=True)
+  # Without a saved choice the browser languages decide, unknown ones fall back to Italian.
+  for locale,code in [('en-GB','en'),('fr-FR','it')]:
+   context=browser.new_context(locale=locale);page=context.new_page();page.goto(url);expect(page.locator('#lang')).to_have_value(code);context.close()
   browser.close()
 finally:
  process.terminate();process.wait(timeout=5)

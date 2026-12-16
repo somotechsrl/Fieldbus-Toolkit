@@ -1,4 +1,4 @@
-use crate::{adapters, catalog::{self, Bundle}, config::Config, jobs::Jobs, store::Store, VERSION};
+use crate::{adapters, catalog::{self, Bundle}, config::Config, i18n, jobs::Jobs, store::Store, VERSION};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -28,6 +28,17 @@ impl Body {
 
     fn error(status: u16, error: impl Into<String>) -> Self {
         Self { status, ..Self::json(json!({"error":error.into()})) }
+    }
+
+    /// Errors are written in Italian by the program and translated here, once.
+    fn localized(mut self, lang: &str) -> Self {
+        if self.status >= 400 && self.content == "application/json" {
+            if let Ok(mut value) = serde_json::from_slice::<Value>(&self.bytes) {
+                i18n::localize(lang, &mut value);
+                self.bytes = value.to_string().into_bytes();
+            }
+        }
+        self
     }
 
     fn send(self, request: Request) {
@@ -60,8 +71,9 @@ pub fn serve(open_browser: bool, port: u16, store: Store) -> Result<()> {
     }
     while !app.closing.load(Ordering::Acquire) {
         if let Some(mut request) = server.recv_timeout(Duration::from_millis(100))? {
-            let body = app.handle(&mut request).unwrap_or_else(|error| Body::error(400, format!("{error:#}")));
-            body.send(request);
+            let lang = language(&request);
+            let body = app.handle(&mut request, lang).unwrap_or_else(|error| Body::error(400, format!("{error:#}")));
+            body.localized(lang).send(request);
         }
     }
     app.jobs.stop();
@@ -69,17 +81,38 @@ pub fn serve(open_browser: bool, port: u16, store: Store) -> Result<()> {
     Ok(())
 }
 
-/// The installed user manual: next to the executable (Windows, ZIP) or in the
-/// package documentation folder (Linux).
-fn manual() -> Body {
-    const NAME: &str = "Manuale-Fieldbus-Toolkit.html";
-    let mut places: Vec<std::path::PathBuf> = std::env::current_exe().ok()
-        .and_then(|path| path.parent().map(|folder| folder.join(NAME))).into_iter().collect();
-    places.push(std::path::Path::new("/usr/share/doc/fieldbus-toolkit").join(NAME));
-    match places.iter().find_map(|path| std::fs::read(path).ok()) {
+/// The installed user manual (`Fieldbus-Toolkit-manual-<code>.html`) next to the
+/// executable (Windows, ZIP) or in the package documentation folder (Linux): the
+/// requested language, else the source language, else any installed manual.
+fn manual(lang: &str) -> Body {
+    let mut folders: Vec<std::path::PathBuf> = std::env::current_exe().ok()
+        .and_then(|path| path.parent().map(std::path::Path::to_path_buf)).into_iter().collect();
+    folders.push("/usr/share/doc/fieldbus-toolkit".into());
+    manual_in(&folders, lang)
+}
+
+fn manual_in(folders: &[std::path::PathBuf], lang: &str) -> Body {
+    const PREFIX: &str = "Fieldbus-Toolkit-manual-";
+    let mut candidates: Vec<std::path::PathBuf> = [lang, i18n::SOURCE].iter()
+        .flat_map(|code| folders.iter().map(move |folder| folder.join(format!("{PREFIX}{code}.html")))).collect();
+    for folder in folders {
+        let mut others: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().filter_map(|entry| entry.ok()).map(|entry| entry.path())
+            .filter(|path| path.file_name().and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(PREFIX) && name.ends_with(".html"))).collect();
+        others.sort();
+        candidates.extend(others);
+    }
+    match candidates.iter().find_map(|path| std::fs::read(path).ok()) {
         Some(bytes) => Body::text("text/html", bytes),
         None => Body::error(404, "Manuale non installato"),
     }
+}
+
+/// The language of a request: `?lang=` (links), else `X-Toolkit-Lang` (API calls).
+fn language(request: &Request) -> &'static str {
+    let query = request.url().split_once('?').map_or("", |(_, query)| query);
+    let requested = query.split('&').filter_map(|token| token.split_once('=')).find_map(|(name, value)| (name == "lang").then_some(value));
+    i18n::code(requested.or_else(|| header(request, "X-Toolkit-Lang")))
 }
 
 fn open_url(url: &str) -> Result<()> {
@@ -123,7 +156,7 @@ impl App {
             && (origins.count() == 0 || header(request, "Origin") == Some(&self.origin))
     }
 
-    fn handle(&self, request: &mut Request) -> Result<Body> {
+    fn handle(&self, request: &mut Request, lang: &str) -> Result<Body> {
         let (path, query) = request.url().split_once('?').unwrap_or((request.url(), ""));
         if request.method() == &Method::Get {
             match path {
@@ -131,7 +164,8 @@ impl App {
                 "/app.js" => return Ok(Body::text("text/javascript", include_str!("../fieldbus_toolkit/web/app.js"))),
                 "/style.css" => return Ok(Body::text("text/css", include_str!("../fieldbus_toolkit/web/style.css"))),
                 "/studiorizzi-logo.png" => return Ok(Body::text("image/png", &include_bytes!("../fieldbus_toolkit/web/studiorizzi-logo.png")[..])),
-                "/manuale" => return Ok(manual()),
+                "/manuale" => return Ok(manual(lang)),
+                "/i18n.json" => return Ok(Body::json(i18n::catalogs())),
                 "/favicon.svg" => return Ok(Body::text("image/svg+xml", include_str!("../packaging/icon/fieldbus-toolkit.svg"))),
                 _ => (),
             }
@@ -146,11 +180,16 @@ impl App {
                 "/api/catalog" => Body::json(json!({"drivers":catalog::current().drivers,"version":VERSION,"maps":self.maps()})),
                 "/api/maps" => Body::json(self.maps()),
                 "/api/ports" => Body::json(json!({"ports":adapters::ports()?})),
-                "/api/state" => Body::json(self.jobs.snapshot(parameter("cursor").unwrap_or("0").parse()?)),
+                "/api/state" => {
+                    let mut state = self.jobs.snapshot(parameter("cursor").unwrap_or("0").parse()?);
+                    i18n::localize(lang, &mut state);
+                    Body::json(state)
+                }
                 "/api/profiles" => Body::json(json!({"profiles":self.store.list()?})),
                 "/api/profile" => Body::json(self.store.get(parameter("id").context("Profilo non specificato")?.parse()?)?),
-                "/api/log" => Body::text("text/plain", self.jobs.events().iter().map(Value::to_string).collect::<Vec<_>>().join("\n")),
-                "/api/export" => Body::text("text/csv", self.export()?),
+                "/api/log" => Body::text("text/plain", self.jobs.events().into_iter()
+                    .map(|mut event| { i18n::localize(lang, &mut event); event.to_string() }).collect::<Vec<_>>().join("\n")),
+                "/api/export" => Body::text("text/csv", self.export(lang)?),
                 _ => Body::error(404, "Percorso non trovato"),
             })
         } else if request.method() == &Method::Post {
@@ -222,14 +261,17 @@ impl App {
             "repository":catalog::REPOSITORY_NAME,"embedded":catalog::maps(&catalog::embedded()).len()})
     }
 
-    fn export(&self) -> Result<Vec<u8>> {
+    fn export(&self, lang: &str) -> Result<Vec<u8>> {
         let mut writer = csv::WriterBuilder::new().terminator(csv::Terminator::CRLF).from_writer(vec![0xef, 0xbb, 0xbf]);
-        writer.write_record(["Indirizzo", "Campo", "Valore", "Unità", "Errore"])?;
-        for event in self.jobs.events().into_iter().filter(|event| event["kind"] == "result") {
+        writer.write_record(["Indirizzo", "Campo", "Valore", "Unità", "Errore"].map(|title| i18n::text(lang, title).unwrap_or(title)))?;
+        for mut event in self.jobs.events().into_iter().filter(|event| event["kind"] == "result") {
+            i18n::localize(lang, &mut event);
             let default = vec![Value::Null];
             let values = event["values"].as_array().filter(|values| !values.is_empty()).unwrap_or(&default);
             for row in values {
-                writer.write_record([&event["unit"], &row["field"], &row["value"], &row["unit"], &event["error"]].map(csv_cell))?;
+                // Raw values carry the unit «registro» or «bit», words of the catalog.
+                let unit = row["unit"].as_str().map(|unit| Value::from(i18n::text(lang, unit).unwrap_or(unit)));
+                writer.write_record([&event["unit"], &row["field"], &row["value"], unit.as_ref().unwrap_or(&row["unit"]), &event["error"]].map(csv_cell))?;
             }
         }
         Ok(writer.into_inner()?)
@@ -248,6 +290,21 @@ fn csv_cell(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_manual_follows_the_language_with_fallbacks() {
+        let folder = tempfile::tempdir().unwrap();
+        let folders = [folder.path().to_path_buf()];
+        let served = |lang| { let body = manual_in(&folders, lang).localized(lang); (body.status, String::from_utf8(body.bytes).unwrap()) };
+        assert_eq!(served("en"), (404, r#"{"error":"Manual not installed"}"#.into()));
+        assert_eq!(served("it"), (404, r#"{"error":"Manuale non installato"}"#.into()));
+        std::fs::write(folder.path().join("Fieldbus-Toolkit-manual-xx.html"), "xx").unwrap();
+        assert_eq!(served("en").1, "xx", "any installed manual");
+        std::fs::write(folder.path().join("Fieldbus-Toolkit-manual-it.html"), "it").unwrap();
+        assert_eq!(served("en").1, "it", "the source language first");
+        std::fs::write(folder.path().join("Fieldbus-Toolkit-manual-en.html"), "en").unwrap();
+        assert_eq!((served("en").1, served("it").1), ("en".into(), "it".into()));
+    }
 
     #[test]
     fn csv_cells_cannot_start_formulas() {

@@ -15,7 +15,7 @@ install -m 755 packaging/deb-postinst "$base/DEBIAN/postinst"
 install -m 755 packaging/deb-postrm "$base/DEBIAN/postrm"
 install -m 755 "$CARGO_TARGET_DIR/release/Fieldbus-Toolkit" "$base/opt/fieldbus-toolkit/Fieldbus-Toolkit"
 strip "$base/opt/fieldbus-toolkit/Fieldbus-Toolkit"
-cp README.md build/manual/Manuale-Fieldbus-Toolkit.html build/manual/Manuale-Fieldbus-Toolkit.pdf "$base/usr/share/doc/fieldbus-toolkit/"
+cp README.md build/manual/Fieldbus-Toolkit-manual-*.html build/manual/Fieldbus-Toolkit-manual-*.pdf "$base/usr/share/doc/fieldbus-toolkit/"
 cp vendor/provenance.json vendor/yasdi-src.zip vendor/yasdi_reader.c "$base/usr/share/doc/fieldbus-toolkit/vendor/"
 cp tools/build-native.sh "$base/usr/share/doc/fieldbus-toolkit/vendor/"
 cat > "$base/DEBIAN/control" <<CONTROL

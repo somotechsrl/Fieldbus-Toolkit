@@ -53,10 +53,15 @@ adattatori è calcolata dal programma nativo: i profili seriali salvati con le
 versioni precedenti chiedono una sola volta di riselezionare l’adattatore.
 
 Il **manuale operativo** (PDF e HTML, con schermate reali) è incluso nei
-pacchetti e allegato a ogni release; il pulsante «Manuale» nella testata apre la
-copia installata. Si genera con `tools/build-manual.py` dalla sorgente
-`docs/manuale/manuale.html`, avviando il programma contro un simulatore Modbus
-TCP locale (immagine `nowireos-playwright:local`, senza rete).
+pacchetti e allegato a ogni release, in ogni lingua disponibile; il pulsante
+«Manuale» nella testata apre la copia nella lingua dell'interfaccia. Il modello
+unico `docs/manuale/manual.html` prende i testi dai cataloghi
+`docs/manuale/i18n/<codice>.json` (`it.json` è completo; una chiave assente in
+un'altra lingua ripiega sull'italiano): per aggiungere una lingua basta un nuovo
+catalogo. `tools/build-manual.py` genera `Fieldbus-Toolkit-manual-<codice>.html`
+e `.pdf`, con schermate dell'interfaccia nella stessa lingua, avviando il
+programma contro un simulatore Modbus TCP locale (immagine
+`nowireos-playwright:local`, senza rete).
 
 ## Protocolli
 

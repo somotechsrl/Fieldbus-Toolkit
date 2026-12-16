@@ -58,7 +58,7 @@ pub fn extension(item: &Value) -> bool {
 pub fn embedded() -> Catalog {
     let maps = EMBEDDED.iter().filter(|item| modbus_map(item)).count();
     Catalog { drivers: EMBEDDED.clone(),
-        info: json!({"source":"embedded","version":format!("incorporato {VERSION}"),"tag":null,"imported_at":null,"maps":maps}) }
+        info: json!({"source":"embedded","version":VERSION,"tag":null,"imported_at":null,"maps":maps}) }
 }
 
 pub fn current() -> Arc<Catalog> {

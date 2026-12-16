@@ -36,8 +36,10 @@ def main():
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / path, destination)
         shutil.copyfile(ROOT / 'README.md', payload / 'LEGGIMI.md')
-        for name in ('Manuale-Fieldbus-Toolkit.html', 'Manuale-Fieldbus-Toolkit.pdf'):
-            shutil.copyfile(ROOT / 'build/manual' / name, payload / name)
+        manuals = sorted((ROOT / 'build/manual').glob('Fieldbus-Toolkit-manual-*.*'))
+        assert manuals, 'manuale non generato'
+        for manual in manuals:  # one HTML and one PDF per language
+            shutil.copyfile(manual, payload / manual.name)
         shutil.copyfile(ROOT / 'VALIDATION.md', payload / 'COLLAUDO.md')
         temp_zip = workspace / archive.name
         with zipfile.ZipFile(temp_zip, 'w', zipfile.ZIP_DEFLATED) as output:

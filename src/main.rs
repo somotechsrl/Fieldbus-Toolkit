@@ -4,6 +4,7 @@ mod adapters;
 mod api;
 mod catalog;
 mod config;
+mod i18n;
 mod jobs;
 mod process_tree;
 mod sma;

@@ -1,6 +1,25 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
+/// Embeds every translation catalog found in `fieldbus_toolkit/i18n`: adding a
+/// language means adding one `<code>.json` file there.
+fn catalogs() {
+    let folder = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest")).join("fieldbus_toolkit/i18n");
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let mut files: Vec<PathBuf> = fs::read_dir(&folder).expect("translation catalogs").filter_map(|entry| entry.ok())
+        .map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|extension| extension == "json")).collect();
+    files.sort();
+    let mut code = String::from("pub const CATALOGS: &[&str] = &[\n");
+    for path in files {
+        println!("cargo:rerun-if-changed={}", path.display());
+        code.push_str(&format!("    include_str!({:?}),\n", path.display().to_string()));
+    }
+    code.push_str("];\n");
+    fs::write(PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory")).join("catalogs.rs"), code)
+        .expect("write translation catalogs");
+}
+
 fn main() {
+    catalogs();
     let source = "fieldbus_toolkit/__init__.py";
     println!("cargo:rerun-if-changed={source}");
     let icon = "packaging/icon/fieldbus-toolkit.ico";

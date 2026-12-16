@@ -42,9 +42,13 @@ def main():
         subprocess.run(docker + ['run', '--rm', '--network', 'none', '-v', str(ROOT) + ':/work', *container,
                        'sh', '-c', script], cwd=ROOT, check=True)
     dist = ROOT / 'dist'
-    shutil.copyfile(ROOT / 'build/manual/Manuale-Fieldbus-Toolkit.pdf', dist / f'Manuale-Fieldbus-Toolkit_{version}.pdf')
+    manuals = []
+    for manual in sorted((ROOT / 'build/manual').glob('Fieldbus-Toolkit-manual-*.pdf')):  # one per language
+        name = f'{manual.stem}_{version}.pdf'
+        shutil.copyfile(manual, dist / name)
+        manuals.append(name)
     names = [f'fieldbus-toolkit_{version}_amd64.deb', f'fieldbus-toolkit_{version}_windows-x64.zip',
-             f'fieldbus-toolkit_{version}_windows-x64.msi', f'Manuale-Fieldbus-Toolkit_{version}.pdf']
+             f'fieldbus-toolkit_{version}_windows-x64.msi', *manuals]
     checksums = ''.join(hashlib.sha256((dist/name).read_bytes()).hexdigest()+'  '+name+'\n' for name in names)
     destination = ROOT / 'build' / ('release-' + version)
     destination.mkdir(parents=True, exist_ok=True)
