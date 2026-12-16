@@ -127,9 +127,12 @@ fn modbus_maps_are_checked_imported_and_kept_across_restarts() {
         "modbus":{"function":3,"registers":registers}});
     let base = github(json!([map("contrel-emm", "4096:78 4240:4"), map("contrel-prova", "0:10")]));
     let folder = tempfile::tempdir().unwrap();
-    let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base)]);
+    let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base), ("FIELDBUS_RELEASES_REPOSITORY", &base)]);
     let (_, status) = server.api("/api/maps", None);
     assert_eq!((status["active"]["source"].as_str(), status["repository"].as_str()), (Some("embedded"), Some("somotechsrl/Modbus-Maps")));
+    // New versions: the program release and maps different from the active ones (embedded here).
+    let (_, updates) = server.api("/api/updates", None);
+    assert_eq!((updates["app"].as_str(), updates["maps"].as_str()), (Some("2026.12.16"), Some("v2026.12.16")), "{updates}");
 
     let (code, check) = server.api("/api/maps/check", Some(json!({})));
     assert_eq!(code, 200, "{check}");
@@ -149,9 +152,11 @@ fn modbus_maps_are_checked_imported_and_kept_across_restarts() {
     assert_eq!(code, 200, "{saved}");
     drop(server);
 
-    let server = Server::start_in(folder.path(), &[]);
+    let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base), ("FIELDBUS_RELEASES_REPOSITORY", "http://127.0.0.1:9")]);
     let (_, status) = server.api("/api/maps", None);
     assert_eq!((status["active"]["source"].as_str(), status["active"]["tag"].as_str()), (Some("github"), Some("v2026.12.16")));
+    let (code, updates) = server.api("/api/updates", None);
+    assert_eq!((code, &updates["app"], &updates["maps"]), (200, &json!(null), &json!(null)), "imported maps are current, offline is silent");
     assert_eq!(server.api("/api/profile?id=1", None).1["registers"], "0:10");
     let (_, status) = server.api("/api/maps/embedded", Some(json!({})));
     assert_eq!(status["active"]["source"], "embedded");
@@ -211,7 +216,7 @@ fn missing_releases_are_reported() {
     let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base)]);
     let (code, error) = server.api("/api/maps/check", Some(json!({})));
     assert_eq!(code, 400);
-    assert_eq!(error["error"], "Nessuna release di mappe Modbus pubblicata su GitHub");
+    assert_eq!(error["error"], "Nessuna release pubblicata su GitHub");
 }
 
 #[test]

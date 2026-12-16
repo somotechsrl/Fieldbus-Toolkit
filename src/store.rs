@@ -26,10 +26,12 @@ impl Store {
         let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: u32 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
-            0 => transaction.execute_batch(concat!(include_str!("schema.sql"), include_str!("schema-v2.sql"), include_str!("schema-v3.sql")))?,
-            1 => transaction.execute_batch(concat!(include_str!("schema-v2.sql"), include_str!("schema-v3.sql")))?,
-            2 => transaction.execute_batch(include_str!("schema-v3.sql"))?,
-            3 => (),
+            0 => transaction.execute_batch(concat!(include_str!("schema.sql"), include_str!("schema-v2.sql"), include_str!("schema-v3.sql"),
+                include_str!("schema-v4.sql")))?,
+            1 => transaction.execute_batch(concat!(include_str!("schema-v2.sql"), include_str!("schema-v3.sql"), include_str!("schema-v4.sql")))?,
+            2 => transaction.execute_batch(concat!(include_str!("schema-v3.sql"), include_str!("schema-v4.sql")))?,
+            3 => transaction.execute_batch(include_str!("schema-v4.sql"))?,
+            4 => (),
             _ => bail!("Versione del database profili non supportata: {version}"),
         }
         sync_drivers(&transaction, &catalog::current())?;
@@ -70,6 +72,9 @@ impl Store {
                 VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id", params![catalog, text(&map["name"]), text(&map["directory"]), text(&map["family"]),
                 text(&map["firm"]), text(&map["model"]), text(&map["description"]), text(&map["status"]), modbus["function"].as_u64(),
                 text(&modbus["extent"]), text(&modbus["source"])], |row| row.get(0))?;
+            for (ordinal, alias) in catalog::aliases(map).enumerate() {
+                transaction.execute("INSERT INTO catalog_map_aliases(map_id,ordinal,name) VALUES(?,?,?)", params![id, ordinal, alias])?;
+            }
             for (ordinal, block) in fieldbus_core::blocks(modbus["registers"].as_str().unwrap_or_default(), false)?.into_iter().enumerate() {
                 transaction.execute("INSERT INTO catalog_blocks(map_id,ordinal,address,quantity) VALUES(?,?,?,?)",
                     params![id, ordinal, block.address, block.count])?;
@@ -238,6 +243,7 @@ fn active_maps(db: &Connection) -> Result<Option<(Value, Vec<Value>)>> {
         d.id,d.kind,d.class_name,d.model,d.rated_power_w,c.name FROM catalog_maps m LEFT JOIN map_decoders d ON d.map_id=m.id
         LEFT JOIN catalog_maps c ON c.id=m.check_map_id WHERE m.catalog_id=? ORDER BY m.id")?;
     let mut blocks = db.prepare("SELECT address,quantity FROM catalog_blocks WHERE map_id=? ORDER BY ordinal")?;
+    let mut aliases = db.prepare("SELECT name FROM catalog_map_aliases WHERE map_id=? ORDER BY ordinal")?;
     let mut fields = db.prepare("SELECT f.id,f.name,f.output,f.type,f.factor,f.unit FROM decoder_fields f WHERE f.decoder_id=? ORDER BY f.ordinal")?;
     let mut registers = db.prepare("SELECT address FROM decoder_registers WHERE field_id=? ORDER BY ordinal")?;
     let mut rows = query.query([catalog])?;
@@ -247,7 +253,8 @@ fn active_maps(db: &Connection) -> Result<Option<(Value, Vec<Value>)>> {
         let windows = blocks.query_map([id], |row| Ok(format!("{}:{}", row.get::<_, u16>(0)?, row.get::<_, u16>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut map = json!({"name":text(1)?,"directory":text(2)?,"family":text(3)?,"firm":text(4)?,"model":text(5)?,"description":text(6)?,
-            "status":text(7)?,"check":text(16)?,"modbus":{"function":row.get::<_, u8>(8)?,"registers":windows.join(" "),"extent":text(9)?,"source":text(10)?}});
+            "status":text(7)?,"check":text(16)?,"aliases":aliases.query_map([id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?,"modbus":{"function":row.get::<_, u8>(8)?,"registers":windows.join(" "),"extent":text(9)?,"source":text(10)?}});
         if let Some(decoder) = row.get::<_, Option<i64>>(11)? {
             let mut items = Vec::new();
             let mut field_rows = fields.query([decoder])?;
@@ -264,6 +271,9 @@ fn active_maps(db: &Connection) -> Result<Option<(Value, Vec<Value>)>> {
             map["modbus"]["decoder"] = decoder;
         }
         map["modbus"].as_object_mut().unwrap().retain(|_, value| !value.is_null());
+        if map["aliases"].as_array().is_some_and(Vec::is_empty) {
+            map["aliases"] = Value::Null;
+        }
         map.as_object_mut().unwrap().retain(|_, value| !value.is_null());
         maps.push(map);
     }
@@ -332,7 +342,7 @@ mod tests {
         let id = store.save("Banco", &json!({"driver":"modbus-generic","units":"5"})).unwrap();
         let path = folder.path().join("profiles.sqlite3");
         assert_eq!(Store::open(&path).unwrap().get(id).unwrap()["units"], "5");
-        Connection::open(&path).unwrap().pragma_update(None, "user_version", 4).unwrap();
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", 5).unwrap();
         assert!(Store::open(&path).is_err());
     }
 
@@ -346,7 +356,7 @@ mod tests {
         drop(db);
         let store = Store::open(&path).unwrap();
         let db = store.connect().unwrap();
-        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0)).unwrap(), 3);
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0)).unwrap(), 4);
         let quick: i64 = db.query_row("SELECT count(*) FROM pragma_table_info('profiles') WHERE name='quick'", [], |row| row.get(0)).unwrap();
         assert_eq!(quick, 1);
         let firm: String = db.query_row("SELECT firm FROM drivers WHERE name='modbus-generic'", [], |row| row.get(0)).unwrap();
@@ -359,6 +369,7 @@ mod tests {
         let mut first = catalog::tests::map("contrel-emm", "4096:78 4240:4");
         first["modbus"]["decoder"]["rated_power_w"] = json!(3000);
         first["check"] = json!("contrel-new");
+        first["aliases"] = json!(["contrel-emm-pv", "contrel-emm-old"]);
         let mut second = catalog::tests::map("contrel-new", "0:130");
         second["modbus"]["extent"] = json!("auto");
         second["modbus"]["decoder"]["fields"][0]["factor"] = json!(10);
@@ -378,6 +389,9 @@ mod tests {
         let link: i64 = db.query_row("SELECT count(*) FROM catalog_maps m JOIN catalog_maps c ON c.id=m.check_map_id
             WHERE m.name='contrel-emm' AND c.name='contrel-new' AND c.catalog_id=m.catalog_id", [], |row| row.get(0)).unwrap();
         assert_eq!(link, 1, "the quick-check link is a foreign key inside the catalog");
+        let aliases: i64 = db.query_row("SELECT count(*) FROM catalog_map_aliases a JOIN catalog_maps m ON m.id=a.map_id
+            WHERE m.name='contrel-emm'", [], |row| row.get(0)).unwrap();
+        assert_eq!(aliases, 2, "aliases are typed rows of their map");
         assert_eq!(db.prepare("PRAGMA foreign_key_check").unwrap().query([]).unwrap().next().unwrap().is_none(), true);
         let plan: String = db.query_row("EXPLAIN QUERY PLAN SELECT address,quantity FROM catalog_blocks WHERE map_id=? ORDER BY ordinal", [1],
             |row| row.get(3)).unwrap();

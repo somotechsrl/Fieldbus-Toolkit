@@ -107,15 +107,31 @@ La traccia ha limiti di memoria dichiarati, con conservazione degli eventi recen
 Il catalogo incorporato nel programma è il ripiego. Il pulsante «Aggiorna DB
 Modbus» in Configurazione mostra la fonte attiva e, su richiesta, confronta le
 mappe installate con l'ultima release del repository **pubblico**
-`somotechsrl/Modbus-Maps` (nuove, modificate, rimosse), poi le importa.
+`somotechsrl/Modbus-Maps` (nuove, modificate, rimosse, alias), poi le
+importa.
 Nessuna credenziale: le release si scaricano anonimamente (asset
 `manifest.json` e `catalog.json`).
 - Il pacchetto è verificato con il manifest (dimensione, SHA-256, versione,
   numero di mappe) e con le regole del motore; le estensioni sono escluse.
-- Le mappe importate sono salvate in tabelle SQLite tipizzate (schema 3) e
+- Le mappe importate sono salvate in tabelle SQLite tipizzate (schema 4) e
   restano attive ai riavvii; «Usa mappe incorporate» torna al catalogo del
   programma. I profili salvati su mappe rimosse restano utilizzabili.
-- Nessun contatto con GitHub senza un'azione esplicita dell'utente.
+- **Alias**: in Modbus-Maps una mappa ha una sola definizione; i nomi
+  precedenti dei doppioni uniti sono i suoi `aliases`. Le voci di
+  compatibilità del pacchetto (`alias_of`) sono verificate (copia identica
+  della mappa che le dichiara) e poi unite alla mappa canonica, salvata con i
+  propri alias in `catalog_map_aliases` (schema 4). Driver, check rapido e
+  profili salvati con un nome precedente aprono la mappa canonica; il profilo
+  passa al nome canonico al successivo salvataggio. Le mappe incorporate
+  diventate alias non compaiono più come doppioni: il confronto le mostra come
+  «Alias» con la mappa che le sostituisce.
+- **Nuove versioni**: all'apertura dell'interfaccia il programma fa una sola
+  richiesta anonima a ciascun repository pubblico (release del programma
+  `somotechsrl/Fieldbus-Tookit` e `somotechsrl/Modbus-Maps`) e, se c'è una
+  versione più recente o una release di mappe diversa da quella attiva, lo
+  segnala nella barra di stato. Nulla viene scaricato o installato: il
+  download e l'importazione delle mappe restano azioni esplicite; senza rete
+  il controllo tace.
 - **Check rapido**: una mappa completa può indicare con `check` la propria
   mappa di verifica (una richiesta breve con identità o stato e una misura
   viva). Con la casella «Check rapido» il server legge quella mappa: funzione

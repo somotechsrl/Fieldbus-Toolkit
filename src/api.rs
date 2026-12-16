@@ -179,6 +179,7 @@ impl App {
             Ok(match path {
                 "/api/catalog" => Body::json(json!({"drivers":catalog::current().drivers,"version":VERSION,"maps":self.maps()})),
                 "/api/maps" => Body::json(self.maps()),
+                "/api/updates" => Body::json(crate::updates::check(&catalog::current().info)),
                 "/api/ports" => Body::json(json!({"ports":adapters::ports()?})),
                 "/api/state" => {
                     let mut state = self.jobs.snapshot(parameter("cursor").unwrap_or("0").parse()?);
@@ -186,7 +187,15 @@ impl App {
                     Body::json(state)
                 }
                 "/api/profiles" => Body::json(json!({"profiles":self.store.list()?})),
-                "/api/profile" => Body::json(self.store.get(parameter("id").context("Profilo non specificato")?.parse()?)?),
+                "/api/profile" => {
+                    // A profile saved on a former name opens on the canonical map.
+                    let mut profile = self.store.get(parameter("id").context("Profilo non specificato")?.parse()?)?;
+                    let catalog = catalog::current();
+                    if let Some(entry) = profile["driver"].as_str().and_then(|name| catalog::find(&catalog.drivers, name)) {
+                        profile["driver"] = entry["name"].clone();
+                    }
+                    Body::json(profile)
+                }
                 "/api/log" => Body::text("text/plain", self.jobs.events().into_iter()
                     .map(|mut event| { i18n::localize(lang, &mut event); event.to_string() }).collect::<Vec<_>>().join("\n")),
                 "/api/export" => Body::text("text/csv", self.export(lang)?),

@@ -117,7 +117,8 @@ def main():
     base = json.loads((CATALOGS / 'it.json').read_text())['messages']
     template = SOURCE.read_text().replace('{{CSS}}', (SOURCE.parent / 'manual.css').read_text())
     with tempfile.TemporaryDirectory() as home:
-        environment = {**os.environ, 'HOME': home, 'FIELDBUS_MAPS_REPOSITORY': 'http://127.0.0.1:9'}
+        environment = {**os.environ, 'HOME': home, 'FIELDBUS_MAPS_REPOSITORY': 'http://127.0.0.1:9',
+                       'FIELDBUS_RELEASES_REPOSITORY': 'http://127.0.0.1:9'}
         process = subprocess.Popen([binary, '--no-browser'], stdout=subprocess.PIPE, text=True, env=environment)
         try:
             line = process.stdout.readline().strip()

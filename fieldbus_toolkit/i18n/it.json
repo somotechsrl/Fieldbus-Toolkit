@@ -131,7 +131,7 @@
   "fieldbus-risultati.csv": "fieldbus-risultati.csv",
   "fieldbus-traccia.txt": "fieldbus-traccia.txt",
   "DB mappe Modbus": "DB mappe Modbus",
-  "Le mappe Modbus arrivano dalle release pubbliche del repository indicato, scaricate senza credenziali e solo quando si preme «Verifica su GitHub». Il pacchetto è verificato con SHA-256, dimensione e regole del motore prima dell’importazione. Le mappe che richiedono codice dedicato (estensioni) sono escluse. I profili salvati su mappe rimosse restano utilizzabili.": "Le mappe Modbus arrivano dalle release pubbliche del repository indicato, scaricate senza credenziali e solo quando si preme «Verifica su GitHub». Il pacchetto è verificato con SHA-256, dimensione e regole del motore prima dell’importazione. Le mappe che richiedono codice dedicato (estensioni) sono escluse. I profili salvati su mappe rimosse restano utilizzabili.",
+  "Le mappe Modbus arrivano dalle release pubbliche del repository indicato, scaricate senza credenziali e solo quando si preme «Verifica su GitHub». Il pacchetto è verificato con SHA-256, dimensione e regole del motore prima dell’importazione. Le mappe che richiedono codice dedicato (estensioni) sono escluse. I profili salvati su mappe rimosse restano utilizzabili. I nomi precedenti (alias) portano alla mappa unica che li sostituisce.": "Le mappe Modbus arrivano dalle release pubbliche del repository indicato, scaricate senza credenziali e solo quando si preme «Verifica su GitHub». Il pacchetto è verificato con SHA-256, dimensione e regole del motore prima dell’importazione. Le mappe che richiedono codice dedicato (estensioni) sono escluse. I profili salvati su mappe rimosse restano utilizzabili. I nomi precedenti (alias) portano alla mappa unica che li sostituisce.",
   "Informazioni sulle mappe Modbus": "Informazioni sulle mappe Modbus",
   "Release pubbliche di": "Release pubbliche di",
   "Installata": "Installata",
@@ -201,7 +201,6 @@
   "Campi decoder non validi": "Campi decoder non validi",
   "Mappa {name}: campo decoder non valido": "Mappa {name}: campo decoder non valido",
   "Risposta GitHub non leggibile": "Risposta GitHub non leggibile",
-  "Nessuna release di mappe Modbus pubblicata su GitHub": "Nessuna release di mappe Modbus pubblicata su GitHub",
   "GitHub ha limitato temporaneamente le richieste: riprovare più tardi": "GitHub ha limitato temporaneamente le richieste: riprovare più tardi",
   "GitHub ha risposto con lo stato {status}": "GitHub ha risposto con lo stato {status}",
   "GitHub non raggiungibile: {error}": "GitHub non raggiungibile: {error}",
@@ -289,6 +288,16 @@
   "Mappa di check rapido non disponibile: {name}": "Mappa di check rapido non disponibile: {name}",
   "Mappa di check rapido senza registri": "Mappa di check rapido senza registri",
   "Valore non valido: quick": "Valore non valido: quick",
-  "Mappa {name}: mappa di check rapido non valida": "Mappa {name}: mappa di check rapido non valida"
+  "Mappa {name}: mappa di check rapido non valida": "Mappa {name}: mappa di check rapido non valida",
+  "Alias": "Alias",
+  "{count} alias": "{count} alias",
+  "nome precedente di una mappa unita": "nome precedente di una mappa unita",
+  "Mappa {name}: alias non validi": "Mappa {name}: alias non validi",
+  "Alias {alias} già usato da un'altra mappa": "Alias {alias} già usato da un'altra mappa",
+  "Alias {name}: mappa canonica non valida": "Alias {name}: mappa canonica non valida",
+  "Alias {name}: definizione diversa da {target}": "Alias {name}: definizione diversa da {target}",
+  "Nuova versione di Fieldbus Toolkit: {version} (in uso {current}). Scaricala da {url}": "Nuova versione di Fieldbus Toolkit: {version} (in uso {current}). Scaricala da {url}",
+  "Nuove mappe Modbus su GitHub: {tag}. Usa «Aggiorna DB Modbus»": "Nuove mappe Modbus su GitHub: {tag}. Usa «Aggiorna DB Modbus»",
+  "Nessuna release pubblicata su GitHub": "Nessuna release pubblicata su GitHub"
  }
 }

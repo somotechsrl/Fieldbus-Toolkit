@@ -10,6 +10,11 @@
 //! embedded driver with the same name, remote-only maps are added, embedded Modbus
 //! maps missing from the bundle are dropped unless a saved profile uses them.
 //! Proprietary protocols always come from the embedded catalog.
+//!
+//! One map, one definition: former names of a map are its `aliases`.  The bundle
+//! still carries a compatibility entry per alias (`alias_of`, an identical copy for
+//! consumers that do not resolve aliases); they are verified and folded into the
+//! canonical map, and every lookup by name goes through [`find`].
 use crate::VERSION;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -61,6 +66,17 @@ pub fn embedded() -> Catalog {
         info: json!({"source":"embedded","version":VERSION,"tag":null,"imported_at":null,"maps":maps}) }
 }
 
+/// Former names of a map.
+pub fn aliases(map: &Value) -> impl Iterator<Item = &str> {
+    map["aliases"].as_array().into_iter().flatten().filter_map(Value::as_str)
+}
+
+/// The entry of a name: the map with that name, or the map that has it as alias.
+pub fn find<'a>(drivers: &'a [Value], name: &str) -> Option<&'a Value> {
+    drivers.iter().find(|item| item["name"] == name)
+        .or_else(|| drivers.iter().find(|item| aliases(item).any(|alias| alias == name)))
+}
+
 pub fn current() -> Arc<Catalog> {
     ACTIVE.read().unwrap_or_else(|poison| poison.into_inner()).clone()
 }
@@ -88,8 +104,8 @@ pub fn merge(remote: &[Value], configured: &[String], info: Value) -> Catalog {
         let name = item["name"].as_str().unwrap_or_default();
         if let Some(map) = remote.iter().find(|map| map["name"] == name) {
             let mut entry = item.clone();
-            for key in ["directory", "family", "firm", "model", "description", "check"] {
-                if map[key].is_string() {
+            for key in ["directory", "family", "firm", "model", "description", "check", "aliases"] {
+                if !map[key].is_null() {
                     entry[key] = map[key].clone();
                 }
             }
@@ -97,6 +113,8 @@ pub fn merge(remote: &[Value], configured: &[String], info: Value) -> Catalog {
                 entry["modbus"][key] = value.clone();
             }
             drivers.push(entry);
+        } else if find(remote, name).is_some() {
+            // A former name of a remote map: resolved to it, not kept as a duplicate.
         } else if configured.iter().any(|configured| configured == name) {
             let mut entry = item.clone();
             entry["status"] = json!("orphaned");
@@ -105,7 +123,7 @@ pub fn merge(remote: &[Value], configured: &[String], info: Value) -> Catalog {
     }
     for map in remote.iter().filter(|map| !EMBEDDED.iter().any(|item| item["name"] == map["name"])) {
         let mut entry = json!({"name":map["name"],"directory":map["directory"],"family":map["family"],
-            "firm":map["firm"],"model":map["model"],"description":map["description"],"check":map["check"],"protocol":"Modbus",
+            "firm":map["firm"],"model":map["model"],"description":map["description"],"check":map["check"],"aliases":map["aliases"],"protocol":"Modbus",
             "kind":"modbus","executable":true,"modbus":map["modbus"]});
         entry.as_object_mut().unwrap().retain(|_, value| !value.is_null());
         drivers.push(entry);
@@ -124,21 +142,25 @@ fn same(key: &str, left: &Value, right: &Value) -> bool {
     left == right || (key == "registers" && windows(left).is_some() && windows(left) == windows(right))
 }
 
-/// Differences between the active maps and a bundle: one row per changed map.
+/// Differences between the active maps and a bundle: one row per changed map; an
+/// active map that became an alias names its canonical map (`target`).
 pub fn compare(active: &[Value], remote: &[Value]) -> Vec<Value> {
     let label = |map: &Value, change: &str| json!({"name":map["name"],"firm":map["firm"],"model":map["model"],"change":change});
     let mut changes = Vec::new();
     for map in remote {
         match active.iter().find(|item| item["name"] == map["name"]) {
             None => changes.push(label(map, "added")),
-            Some(item) if ["firm", "model", "description", "check"].iter().any(|key| !map[key].is_null() && item[key] != map[key])
+            Some(item) if ["firm", "model", "description", "check", "aliases"].iter().any(|key| !map[key].is_null() && item[key] != map[key])
                 || map["modbus"].as_object().into_iter().flatten().any(|(key, value)| !same(key, &item["modbus"][key], value)) =>
                 changes.push(label(map, "changed")),
             Some(_) => (),
         }
     }
     for item in active.iter().filter(|item| !remote.iter().any(|map| map["name"] == item["name"])) {
-        changes.push(label(item, "removed"));
+        match find(remote, item["name"].as_str().unwrap_or_default()) {
+            Some(map) => changes.push({ let mut row = label(item, "alias"); row["target"] = map["name"].clone(); row }),
+            None => changes.push(label(item, "removed")),
+        }
     }
     changes.sort_by(|a, b| (a["firm"].as_str(), a["name"].as_str()).cmp(&(b["firm"].as_str(), b["name"].as_str())));
     changes
@@ -168,6 +190,26 @@ fn text(value: &Value, limit: usize) -> Option<&str> {
     value.as_str().filter(|text| text.chars().count() <= limit && !text.chars().any(char::is_control))
 }
 
+/// Map names and aliases: lowercase letters, digits and dashes.
+fn map_name(value: &Value) -> Option<&str> {
+    text(value, 64).filter(|name| !name.is_empty()
+        && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'))
+}
+
+/// Compatibility entry of an alias: the canonical map under the former name.
+fn same_definition(entry: &Value, map: &Value) -> bool {
+    let strip = |value: &Value| {
+        let mut value = value.clone();
+        for key in ["name", "directory", "aliases", ALIAS_OF] {
+            value.as_object_mut().map(|object| object.remove(key));
+        }
+        value
+    };
+    strip(entry) == strip(map)
+}
+
+const ALIAS_OF: &str = "alias_of";
+
 /// Check a bundle against its manifest and the engine; extensions are left out.
 pub fn verify(manifest: &Value, data: &[u8]) -> Result<(String, String, Vec<Value>, Vec<String>)> {
     ensure!(manifest["schema_version"] == 1, "Versione del manifest non supportata");
@@ -180,15 +222,25 @@ pub fn verify(manifest: &Value, data: &[u8]) -> Result<(String, String, Vec<Valu
     ensure!(bundle["schema_version"] == 1, "Versione del pacchetto mappe non supportata");
     let all = bundle["maps"].as_array().context("Pacchetto mappe senza mappe")?;
     ensure!(manifest["map_count"].as_u64() == Some(all.len() as u64), "Numero di mappe diverso dal manifest");
-    let (mut maps, mut extensions) = (Vec::new(), Vec::new());
+    let (mut maps, mut extensions, mut compatibility, mut names) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for map in all {
-        let name = text(&map["name"], 64).filter(|name| !name.is_empty()
-            && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'))
-            .context("Nome mappa non valido")?;
-        ensure!(!maps.iter().any(|item: &Value| item["name"] == name) && !extensions.iter().any(|item| item == name),
-            "Mappa duplicata: {name}");
+        let name = map_name(&map["name"]).context("Nome mappa non valido")?;
+        ensure!(!names.contains(&name), "Mappa duplicata: {name}");
+        names.push(name);
+        if !map[ALIAS_OF].is_null() {
+            compatibility.push(map);
+            continue;
+        }
+        if let Some(aliases) = map.get("aliases") {
+            let aliases = aliases.as_array().filter(|aliases| !aliases.is_empty() && aliases.len() <= 64)
+                .context(format!("Mappa {name}: alias non validi"))?;
+            for (index, alias) in aliases.iter().enumerate() {
+                ensure!(map_name(alias).is_some_and(|alias| alias != name) && !aliases[..index].contains(alias),
+                    "Mappa {name}: alias non validi");
+            }
+        }
         if extension(map) {
-            extensions.push(name.to_string());
+            extensions.push(map);
             continue;
         }
         for key in ["firm", "model"] {
@@ -224,6 +276,26 @@ pub fn verify(manifest: &Value, data: &[u8]) -> Result<(String, String, Vec<Valu
         }
         maps.push(map.clone());
     }
+    // Aliases: unique names, never the name of a map; each compatibility entry is an
+    // identical copy of the map that declares it, and is folded into that map.
+    let canonical: Vec<&Value> = maps.iter().chain(extensions.iter().copied()).collect();
+    let mut owners: Vec<&str> = Vec::new();
+    for map in &canonical {
+        for alias in aliases(map) {
+            ensure!(!canonical.iter().any(|item| item["name"] == alias) && !owners.contains(&alias),
+                "Alias {alias} già usato da un'altra mappa");
+            owners.push(alias);
+        }
+    }
+    for entry in compatibility {
+        let name = entry["name"].as_str().unwrap_or_default();
+        let map = map_name(&entry[ALIAS_OF]).and_then(|target| canonical.iter().find(|map| map["name"] == target))
+            .filter(|map| aliases(map).any(|alias| alias == name))
+            .with_context(|| format!("Alias {name}: mappa canonica non valida"))?;
+        ensure!(same_definition(entry, map), "Alias {name}: definizione diversa da {target}",
+            target = map["name"].as_str().unwrap_or_default());
+    }
+    let extensions = extensions.iter().filter_map(|map| map["name"].as_str().map(str::to_owned)).collect();
     // Quick-check links name another map of the same bundle, without chains.
     for map in &maps {
         if map["check"].is_null() {
@@ -236,28 +308,46 @@ pub fn verify(manifest: &Value, data: &[u8]) -> Result<(String, String, Vec<Valu
     Ok((version.to_string(), sha256, maps, extensions))
 }
 
-fn repository() -> String {
+/// API address of the Modbus-Maps repository (overridable for tests).
+pub fn repository() -> String {
     env::var("FIELDBUS_MAPS_REPOSITORY").unwrap_or_else(|_| REPOSITORY.into())
+}
+
+/// Anonymous client for the public GitHub repositories (no credentials are ever sent).
+pub fn github(timeout: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout(timeout).user_agent(&format!("Fieldbus-Toolkit/{VERSION}")).build()
+}
+
+fn get(agent: &ureq::Agent, url: &str, accept: &str) -> Result<ureq::Response, ureq::Error> {
+    agent.get(url).set("Accept", accept).set("X-GitHub-Api-Version", "2022-11-28").call()
+}
+
+/// The latest release of a public repository, given by its API address.
+pub fn latest_release(agent: &ureq::Agent, repository: &str) -> Result<Value> {
+    match get(agent, &format!("{repository}/releases/latest"), "application/vnd.github+json") {
+        Ok(response) => serde_json::from_reader(response.into_reader().take(MAX_BUNDLE)).context("Risposta GitHub non leggibile"),
+        Err(ureq::Error::Status(404, _)) => bail!("Nessuna release pubblicata su GitHub"),
+        Err(ureq::Error::Status(403 | 429, _)) => bail!("GitHub ha limitato temporaneamente le richieste: riprovare più tardi"),
+        Err(ureq::Error::Status(status, _)) => bail!("GitHub ha risposto con lo stato {status}"),
+        Err(error) => bail!("GitHub non raggiungibile: {}", error.kind()),
+    }
+}
+
+/// Text of a release field, as shown to the user.
+pub fn release_text<'a>(release: &'a Value, key: &str) -> &'a str {
+    text(&release[key], if key == "tag_name" { 120 } else { 500 }).unwrap_or_default()
 }
 
 /// Download and verify the latest release (explicit user action only).
 pub fn fetch() -> Result<Bundle> {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30))
-        .user_agent(&format!("Fieldbus-Toolkit/{VERSION}")).build();
-    let get = |url: &str, accept: &str| agent.get(url).set("Accept", accept).set("X-GitHub-Api-Version", "2022-11-28").call();
-    let release: Value = match get(&format!("{}/releases/latest", repository()), "application/vnd.github+json") {
-        Ok(response) => serde_json::from_reader(response.into_reader().take(MAX_BUNDLE)).context("Risposta GitHub non leggibile")?,
-        Err(ureq::Error::Status(404, _)) => bail!("Nessuna release di mappe Modbus pubblicata su GitHub"),
-        Err(ureq::Error::Status(403 | 429, _)) => bail!("GitHub ha limitato temporaneamente le richieste: riprovare più tardi"),
-        Err(ureq::Error::Status(status, _)) => bail!("GitHub ha risposto con lo stato {status}"),
-        Err(error) => bail!("GitHub non raggiungibile: {}", error.kind()),
-    };
+    let agent = github(Duration::from_secs(30));
+    let release = latest_release(&agent, &repository())?;
     let asset = |name: &str| -> Result<Vec<u8>> {
         let url = release["assets"].as_array().into_iter().flatten().find(|asset| asset["name"] == name)
             .and_then(|asset| asset["browser_download_url"].as_str())
             .with_context(|| format!("Release senza {name}"))?;
         let mut data = Vec::new();
-        get(url, "application/octet-stream").map_err(|error| anyhow::anyhow!("Download {name}: {}", error.kind()))?
+        get(&agent, url, "application/octet-stream").map_err(|error| anyhow::anyhow!("Download {name}: {}", error.kind()))?
             .into_reader().take(MAX_BUNDLE + 1).read_to_end(&mut data)?;
         ensure!((data.len() as u64) <= MAX_BUNDLE, "{name} troppo grande");
         Ok(data)
@@ -265,8 +355,7 @@ pub fn fetch() -> Result<Bundle> {
     let manifest: Value = serde_json::from_slice(&asset("manifest.json")?).context("Manifest non leggibile")?;
     let (version, sha256, maps, extensions) = verify(&manifest, &asset("catalog.json")?)?;
     Ok(Bundle { version, sha256, maps, extensions,
-        tag: text(&release["tag_name"], 120).unwrap_or_default().into(),
-        url: text(&release["html_url"], 500).unwrap_or_default().into(),
+        tag: release_text(&release, "tag_name").into(), url: release_text(&release, "html_url").into(),
         published_at: text(&release["published_at"], 40).unwrap_or_default().into() })
 }
 
@@ -322,6 +411,51 @@ pub mod tests {
         chained["check"] = json!("contrel-emm");
         for maps in [vec![linked("missing")], vec![linked("contrel-emm")], vec![linked("contrel-emm-check"), chained],
                      vec![linked("Bad Name"), map("contrel-emm-check", "4096:2")]] {
+            let (manifest, data) = bundle(maps.clone());
+            assert!(verify(&manifest, &data).is_err(), "{maps:?}");
+        }
+    }
+
+    #[test]
+    fn aliases_are_folded_into_one_definition() {
+        let mut canonical = map("contrel-ema-n", "4096:2");
+        canonical["aliases"] = json!(["contrel-ema", "eteco-ema"]);
+        // Compatibility entry as published by Modbus-Maps: the same definition under the former name.
+        let compatibility = |name: &str| {
+            let mut entry = canonical.clone();
+            entry.as_object_mut().unwrap().remove("aliases");
+            entry["name"] = json!(name);
+            entry["directory"] = json!(format!("contrel/{name}"));
+            entry["alias_of"] = json!("contrel-ema-n");
+            entry
+        };
+        let (manifest, data) = bundle(vec![compatibility("contrel-ema"), canonical.clone(), compatibility("eteco-ema")]);
+        let (_, _, remote, _) = verify(&manifest, &data).unwrap();
+        assert_eq!(remote, [canonical.clone()], "one map, one definition");
+        // Embedded maps that became aliases are neither duplicated nor orphaned, even if configured.
+        let catalog = merge(&remote, &["contrel-ema".into()], json!({}));
+        assert!(!catalog.drivers.iter().any(|item| item["name"] == "contrel-ema" || item["name"] == "eteco-ema"));
+        for name in ["contrel-ema-n", "contrel-ema", "eteco-ema"] {
+            assert_eq!(find(&catalog.drivers, name).unwrap()["name"], "contrel-ema-n", "{name}");
+        }
+        assert!(find(&catalog.drivers, "contrel-missing").is_none());
+        let changes = compare(&maps(&embedded()), &remote);
+        let row = changes.iter().find(|row| row["name"] == "contrel-ema").unwrap();
+        assert_eq!((row["change"].as_str(), row["target"].as_str()), (Some("alias"), Some("contrel-ema-n")));
+        assert!(compare(&maps(&catalog), &remote).is_empty());
+        let mut different = compatibility("contrel-ema");
+        different["modbus"]["registers"] = json!("4096:4");
+        let mut repeated = canonical.clone();
+        repeated["aliases"] = json!(["contrel-ema", "contrel-ema"]);
+        let mut own = canonical.clone();
+        own["aliases"] = json!(["contrel-ema-n"]);
+        let mut shared = map("contrel-ems-new", "1");
+        shared["aliases"] = json!(["eteco-ema"]);
+        let mut unknown = compatibility("contrel-ema");
+        unknown["alias_of"] = json!("contrel-missing");
+        for maps in [vec![canonical.clone(), different], vec![canonical.clone(), compatibility("undeclared")],
+                     vec![canonical.clone(), unknown], vec![repeated], vec![own], vec![canonical.clone(), shared],
+                     vec![canonical.clone(), map("eteco-ema", "1")]] {
             let (manifest, data) = bundle(maps.clone());
             assert!(verify(&manifest, &data).is_err(), "{maps:?}");
         }

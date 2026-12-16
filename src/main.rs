@@ -9,6 +9,7 @@ mod jobs;
 mod process_tree;
 mod sma;
 mod store;
+mod updates;
 mod worker;
 
 use anyhow::{bail, Context, Result};

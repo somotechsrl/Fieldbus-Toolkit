@@ -3,7 +3,7 @@ from playwright.sync_api import sync_playwright,expect
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 command=[os.environ['TOOLKIT_BINARY']]
 # Maps repository unreachable on purpose: the check must fail cleanly, without network access.
-process=subprocess.Popen(command+['--no-browser'],cwd=ROOT,stdout=subprocess.PIPE,text=True,env={**os.environ,'FIELDBUS_MAPS_REPOSITORY':'http://127.0.0.1:9'})
+process=subprocess.Popen(command+['--no-browser'],cwd=ROOT,stdout=subprocess.PIPE,text=True,env={**os.environ,'FIELDBUS_MAPS_REPOSITORY':'http://127.0.0.1:9','FIELDBUS_RELEASES_REPOSITORY':'http://127.0.0.1:9'})
 def rect(page,selector):return page.locator(selector).evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}')
 def header_controls(page):
  # Language selector, manual and quit: same height, aligned on one line.

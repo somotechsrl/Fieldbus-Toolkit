@@ -50,9 +50,9 @@ impl Config {
             Some(value) => value.to_string(),
             None => default.into(),
         };
-        let driver = string("driver", "aurora-proprietary");
-        let entry = catalog.drivers.iter().find(|item| item["name"] == driver).context("Driver non disponibile")?;
-        let mut values = json!({"driver": driver});
+        // A former name (alias) of a map selects its canonical map.
+        let entry = catalog::find(&catalog.drivers, &string("driver", "aurora-proprietary")).context("Driver non disponibile")?;
+        let mut values = json!({"driver": entry["name"]});
         for (key, default, low, high) in [
             ("baudrate", 19200, 300, 115200), ("bits", 8, 7, 8), ("stopbits", 1, 1, 2),
             ("timeout_ms", 1000, 100, 10000), ("budget_s", 60, 1, 180), ("retries", 0, 0, 10),
@@ -81,11 +81,11 @@ impl Config {
             // The quick check reads the linked map as published: function and registers
             // come from that map, not from the form.
             let name = entry["check"].as_str().context("Nessuna mappa di check rapido per questo driver")?;
-            let map = catalog.drivers.iter().find(|item| item["name"] == name)
+            let map = catalog::find(&catalog.drivers, name)
                 .with_context(|| format!("Mappa di check rapido non disponibile: {name}"))?;
             values["function"] = map["modbus"]["function"].clone();
             registers = map["modbus"]["registers"].as_str().context("Mappa di check rapido senza registri")?.into();
-            check = name.into();
+            check = map["name"].as_str().unwrap_or(name).into();
         }
         values["quick"] = json!(quick);
         values["check"] = json!(check);
@@ -161,7 +161,7 @@ impl Config {
     }
     /// The catalog entry of the map read; Null if the active catalog no longer has it.
     pub fn driver(&self) -> Value {
-        catalog::current().drivers.iter().find(|item| item["name"] == self.map()).cloned().unwrap_or_default()
+        catalog::find(&catalog::current().drivers, self.map()).cloned().unwrap_or_default()
     }
     pub fn unit_ids(&self) -> Result<Vec<u8>> {
         if self.driver()["legacy"]["protocol"] == "refusol" {
@@ -308,6 +308,22 @@ mod tests {
         let mut catalog = catalog::embedded();
         catalog.drivers.push(full);
         assert!(Config::parse_in(&data, true, &catalog).is_err());
+    }
+
+    #[test]
+    fn former_names_select_the_canonical_map() {
+        let full = json!({"name":"acme-full","firm":"Acme","model":"M","protocol":"Modbus","kind":"modbus","executable":true,
+            "aliases":["acme-old"],"check":"acme-full-check","modbus":{"function":3,"registers":"0:40"}});
+        let quick = json!({"name":"acme-full-check","firm":"Acme","model":"M (verifica)","protocol":"Modbus","kind":"modbus",
+            "executable":true,"aliases":["acme-old-check"],"modbus":{"function":4,"registers":"100:5"}});
+        let mut catalog = catalog::embedded();
+        catalog.drivers.extend([full, quick]);
+        let config = Config::parse_in(&json!({"driver":"acme-old","device":"COM1","quick":true}), true, &catalog).unwrap();
+        assert_eq!((config.driver.as_str(), config.map()), ("acme-full", "acme-full-check"));
+        let full = catalog.drivers.len() - 2;
+        catalog.drivers[full]["check"] = json!("acme-old-check");
+        let config = Config::parse_in(&json!({"driver":"acme-full","device":"COM1","quick":true}), true, &catalog).unwrap();
+        assert_eq!(config.map(), "acme-full-check", "a check link on a former name reads the canonical map");
     }
 
     #[test]
