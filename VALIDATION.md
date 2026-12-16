@@ -63,3 +63,19 @@ Il launcher Windows non è firmato digitalmente. Distribuire l’intera cartella
 - Interfaccia: logo Studio Rizzi in alto a sinistra su targhetta chiara; testata allineata al bordo delle schede (prima era calcolata su 1200 px mentre la pagina arriva a 1600).
 - Decoder del catalogo: tipi `signed`, `ulong`/`slong` (anche `_cdab`), `uint64`/`int64` e `float_abcd/badc/cdab/dcba`, con la semantica del postprocessore IOTGate (verificata con valori noti, per esempio 49,9 come `float_dcba`). Prima ogni campo numerico veniva letto come intero senza segno. I float sono mostrati con la rappresentazione f32 più breve.
 - 46 test `cargo test` superati, compresi bisezione, area che termina esattamente su una finestra, errori diversi dall'eccezione 2 e worker reale su un dispositivo TCP con area di 310 registri; interfaccia Chromium superata a 1440 e 390 pixel. Pacchetti non ricostruiti.
+
+## Aggiorna DB Modbus — 16 dicembre 2026 (non ancora rilasciato)
+
+- Repository privato con chiave di accesso; pacchetto verificato con il
+  manifest e con il motore; chiavi sconosciute rifiutate invece di essere perse.
+- Database schema 2 (migrazione dalla 1): `map_catalogs`, `catalog_maps`,
+  `catalog_blocks`, `map_decoders`, `decoder_fields`, `decoder_registers` con
+  chiavi esterne; tabella `drivers` ora aggiornata (prima `INSERT OR IGNORE`).
+- `cargo test --workspace`: 51 test superati, incluso un finto GitHub privato
+  (chiave errata, verifica, importazione, persistenza al riavvio, ritorno alle
+  mappe incorporate, chiave mai restituita).
+- `browser_check` superato a 1440 e 390 px in quattro esecuzioni consecutive:
+  dialogo senza scorrimento orizzontale, «i» circolari, controlli alla stessa
+  altezza, barra di stato e dialogo a dimensioni stabili con errore di rete.
+  Corrette nel test due corse con il polling (legenda iniziale, risultati
+  simulati).

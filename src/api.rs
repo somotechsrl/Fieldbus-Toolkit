@@ -1,10 +1,10 @@
-use crate::{adapters, config::{Config, CATALOG}, jobs::Jobs, store::Store, VERSION};
+use crate::{adapters, catalog::{self, Bundle}, config::Config, jobs::Jobs, store::Store, VERSION};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
     io::{self, Read, Write},
     process::{Command, Stdio},
-    sync::{atomic::{AtomicBool, Ordering}, Arc},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
     thread,
     time::Duration,
 };
@@ -44,12 +44,13 @@ impl Body {
 }
 
 pub fn serve(open_browser: bool, port: u16, store: Store) -> Result<()> {
+    store.activate()?;
     let server = Arc::new(Server::http(("127.0.0.1", port)).map_err(|error| anyhow::anyhow!("{error}"))?);
     let mut token = [0; 32];
     getrandom::getrandom(&mut token).map_err(|error| anyhow::anyhow!("{error}"))?;
     let address = server.server_addr().to_string();
     let app = Arc::new(App { token: hex::encode(token), origin: format!("http://{address}"), address,
-        jobs: Jobs::default(), store, closing: AtomicBool::new(false) });
+        jobs: Jobs::default(), store, checked: Mutex::new(None), closing: AtomicBool::new(false) });
     let url = format!("{}/#{}", app.origin, app.token);
     if open_browser {
         open_url(&url)?;
@@ -88,6 +89,8 @@ struct App {
     origin: String,
     store: Store,
     jobs: Jobs,
+    /// Last bundle downloaded and verified by «Aggiorna DB Modbus», waiting for confirmation.
+    checked: Mutex<Option<Bundle>>,
     closing: AtomicBool,
 }
 
@@ -126,7 +129,8 @@ impl App {
             .find_map(|(name, value)| (name == key).then_some(value));
         if request.method() == &Method::Get {
             Ok(match path {
-                "/api/catalog" => Body::json(json!({"drivers":*CATALOG,"version":VERSION})),
+                "/api/catalog" => Body::json(json!({"drivers":catalog::current().drivers,"version":VERSION,"maps":self.maps()})),
+                "/api/maps" => Body::json(self.maps()),
                 "/api/ports" => Body::json(json!({"ports":adapters::ports()?})),
                 "/api/state" => Body::json(self.jobs.snapshot(parameter("cursor").unwrap_or("0").parse()?)),
                 "/api/profiles" => Body::json(json!({"profiles":self.store.list()?})),
@@ -163,6 +167,34 @@ impl App {
                     self.store.delete(id)?;
                     Body::json(json!({"ok":true}))
                 }
+                "/api/maps/key" => {
+                    catalog::save_key(&self.store.key_file(), data["key"].as_str().context("Chiave di accesso non valida")?)?;
+                    Body::json(self.maps())
+                }
+                "/api/maps/check" => {
+                    let (key, _) = catalog::key(&self.store.key_file()).context("Configurare la chiave di accesso alle mappe Modbus")?;
+                    let bundle = catalog::fetch(&key)?;
+                    let changes = catalog::compare(&catalog::maps(&catalog::current()), &bundle.maps);
+                    let remote = json!({"version":bundle.version,"tag":bundle.tag,"url":bundle.url,"published_at":bundle.published_at,
+                        "maps":bundle.maps.len(),"extensions":bundle.extensions});
+                    *self.checked.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(bundle);
+                    Body::json(json!({"maps":self.maps(),"remote":remote,"changes":changes}))
+                }
+                "/api/maps/import" => {
+                    let mut checked = self.checked.lock().unwrap_or_else(|poison| poison.into_inner());
+                    let bundle = checked.as_ref().filter(|bundle| data["version"] == bundle.version.as_str())
+                        .context("Verificare di nuovo le mappe su GitHub prima di importarle")?;
+                    self.store.import(bundle)?;
+                    *checked = None;
+                    drop(checked);
+                    self.store.activate()?;
+                    Body::json(self.maps())
+                }
+                "/api/maps/embedded" => {
+                    self.store.use_embedded()?;
+                    self.store.activate()?;
+                    Body::json(self.maps())
+                }
                 "/api/shutdown" => {
                     self.closing.store(true, Ordering::Release);
                     Body::json(json!({"ok":true}))
@@ -172,6 +204,13 @@ impl App {
         } else {
             Ok(Body::error(405, "Metodo non supportato"))
         }
+    }
+
+    /// Origin of the active Modbus maps and whether an access key is configured (never the key).
+    fn maps(&self) -> Value {
+        let catalog = catalog::current();
+        json!({"active":catalog.info,"key":catalog::key(&self.store.key_file()).map(|(_, origin)| origin),
+            "repository":catalog::REPOSITORY_NAME,"embedded":catalog::maps(&catalog::embedded()).len()})
     }
 
     fn export(&self) -> Result<Vec<u8>> {

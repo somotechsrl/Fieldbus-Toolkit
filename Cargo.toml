@@ -24,6 +24,7 @@ sha2 = "0.10"
 subtle = "2"
 tempfile = "=3.19.1"
 tiny_http = "0.12"
+ureq = { version = "2", default-features = false, features = ["tls"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

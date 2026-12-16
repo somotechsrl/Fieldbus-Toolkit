@@ -2,7 +2,8 @@ import json,os,pathlib,re,subprocess,sys,time
 from playwright.sync_api import sync_playwright,expect
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 command=[os.environ['TOOLKIT_BINARY']]
-process=subprocess.Popen(command+['--no-browser'],cwd=ROOT,stdout=subprocess.PIPE,text=True)
+# Maps repository unreachable on purpose: the check must fail cleanly, without network access.
+process=subprocess.Popen(command+['--no-browser'],cwd=ROOT,stdout=subprocess.PIPE,text=True,env={**os.environ,'FIELDBUS_MAPS_REPOSITORY':'http://127.0.0.1:9','FIELDBUS_MAPS_KEY':'github_pat_browser_check_0000000000'})
 try:
  line=process.stdout.readline().strip();assert line.startswith('READY '),line
  url=line[6:];base,token=url.split('/#');base+='/'
@@ -34,10 +35,21 @@ try:
    else:
     assert result_box['y']>=config_box['y']+config_box['height']
    assert page.locator('#traceCard').count()==0 and not page.locator('#trace').is_visible()
+   expect(page.locator('#legend > span').first).to_be_visible()  # first poll rendered
    before_trace=page.locator('#resultsCard').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}');page.locator('#showTrace').click();expect(page.locator('#traceDialog')).to_be_visible();trace_dialog=page.locator('#traceDialog').bounding_box()
    assert trace_dialog['width']<=width and trace_dialog['x']>=0 and page.locator('#trace').bounding_box()['height']>=200
    page.screenshot(path=str(ROOT/'build'/f'trace-{width}.png'))
    page.locator('#closeTrace').click();expect(page.locator('#traceDialog')).not_to_be_visible();assert page.locator('#resultsCard').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}')==before_trace
+   expect(page.locator('#mapsInfo')).to_have_text(re.compile(r'^Mappe: Incorporate · \d+$'));maps_button=page.locator('#updateMaps').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}');config_info=page.locator('#configCard .section-title .info').first.bounding_box()
+   assert abs(config_info['width']-config_info['height'])<0.5,config_info
+   page.locator('#updateMaps').click();expect(page.locator('#mapsDialog')).to_be_visible();expect(page.locator('#mapsVersions tr')).to_have_count(5);expect(page.locator('#mapsKeyState')).to_have_text('Configurata (variabile)');expect(page.locator('#mapsRemoveKey')).to_be_disabled();expect(page.locator('#mapsChanges')).to_contain_text('Verifica su GitHub');expect(page.locator('#mapsLegend > span')).to_have_count(3)
+   dialog_box=page.locator('#mapsDialog').bounding_box();info=page.locator('#mapsDialog .info').bounding_box();assert abs(info['width']-info['height'])<0.5,info;assert dialog_box['width']<=width,dialog_box
+   status_box=page.locator('#status').bounding_box();page.locator('#mapsCheck').click();expect(page.locator('#status')).to_have_class(re.compile('error'));expect(page.locator('#status')).to_contain_text('GitHub non raggiungibile');assert page.locator('#mapsDialog').bounding_box()==dialog_box and page.locator('#status').bounding_box()==status_box
+   page.locator('#mapsKey').fill('chiave errata');page.locator('#mapsSaveKey').click();expect(page.locator('#status')).to_have_text('Chiave di accesso non valida');assert page.locator('#mapsDialog').bounding_box()==dialog_box
+   heights={page.locator(f'#{name}').bounding_box()['height'] for name in ['mapsKey','mapsSaveKey','mapsRemoveKey','mapsCheck','mapsImport','mapsEmbedded']};assert len(heights)==1,heights
+   assert page.locator('#mapsDialog').evaluate('(e)=>e.scrollWidth<=e.clientWidth'),'no horizontal scroll in the maps dialog'
+   page.screenshot(path=str(ROOT/'build'/f'maps-{width}.png'))
+   page.locator('#closeMaps').click();expect(page.locator('#mapsDialog')).not_to_be_visible();assert page.locator('#updateMaps').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}')==maps_button
    assert page.evaluate('document.documentElement.scrollWidth')<=width
    before=page.locator('#status').bounding_box();results=page.locator('#results').bounding_box()
    page.evaluate("status('Errore di test molto lungo: '.repeat(200),'error')")
@@ -80,7 +92,7 @@ try:
    assert not errors,errors
    # Multi-address tests: one summary row per address, details in a popup.
    page.evaluate("""()=>{const ok=u=>({unit:u,values:[{field:'10',value:10,unit:'registro'},{field:'11',value:11.5,unit:'registro'}],error:'',diagnostics:[]});
-    testConfig={driver:'modbus-generic',transport:'rtu',device:'/dev/ttyUSB0',units:'1,2,3,4,5'};jobState='timeout';page=0;
+    testConfig={driver:'modbus-generic',transport:'rtu',device:'/dev/ttyUSB0',units:'1,2,3,4,5'};jobState='timeout';pagers.results.page=0;clearInterval(timer);
     records=[ok(1),{unit:2,values:[],error:'Registro 10, quantità 2: Timeout risposta',diagnostics:[{code:'read',title:'Lettura non riuscita',hint:'Verifica i parametri.',message:'Timeout risposta',blocks:[{address:10,count:2}]}]},
      {...ok(3),error:'Registro 20, quantità 1: Eccezione Modbus 2',diagnostics:[{code:'read',title:'Lettura non riuscita',hint:'Verifica i parametri.',message:'Eccezione Modbus 2',blocks:[{address:20,count:1}]}]},ok(4)];render()}""")
    expect(page.locator('#resultsHead th').first).to_have_text('Indirizzo')

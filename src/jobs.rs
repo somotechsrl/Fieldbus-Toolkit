@@ -46,7 +46,10 @@ impl Jobs {
             .env("TOOLKIT_WORKER_TMP", folder.path());
         let (mut child, tree) = ProcessTree::spawn(&mut command)?;
         let mut stdin = child.stdin.take().context("Canale di configurazione non disponibile")?;
-        if let Err(error) = serde_json::to_writer(&mut stdin, &config) {
+        // The worker starts from the embedded catalog: hand it the active entry of the driver.
+        let mut input = serde_json::to_value(&config)?;
+        input["catalog_entry"] = config.driver();
+        if let Err(error) = serde_json::to_writer(&mut stdin, &input) {
             tree.terminate();
             let _ = child.wait();
             return Err(error.into());

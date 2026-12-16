@@ -132,14 +132,25 @@ pub struct Server {
     pub child: Child,
     pub address: String,
     pub token: String,
-    _folder: tempfile::TempDir,
+    _folder: Option<tempfile::TempDir>,
 }
 
 impl Server {
     pub fn start() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let mut child = Command::new(BINARY).args(["--no-browser", "--store"]).arg(folder.path().join("p.sqlite3"))
-            .stdout(Stdio::piped()).spawn().unwrap();
+        let mut server = Self::start_in(folder.path(), &[]);
+        server._folder = Some(folder);
+        server
+    }
+
+    /// Start on an existing data folder, with extra environment variables.
+    pub fn start_in(folder: &std::path::Path, variables: &[(&str, &str)]) -> Self {
+        let mut command = Command::new(BINARY);
+        command.args(["--no-browser", "--store"]).arg(folder.join("p.sqlite3")).env_remove("FIELDBUS_MAPS_KEY");
+        for (key, value) in variables {
+            command.env(key, value);
+        }
+        let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
         let mut line = Vec::new();
         let mut stdout = child.stdout.take().unwrap();
         let mut byte = [0];
@@ -149,7 +160,7 @@ impl Server {
         let line = String::from_utf8(line).unwrap();
         let url = line.strip_prefix("READY http://").expect(&line);
         let (address, token) = url.split_once("/#").unwrap();
-        Self { child, address: address.into(), token: token.into(), _folder: folder }
+        Self { child, address: address.into(), token: token.into(), _folder: None }
     }
 
     pub fn request(&self, method: &str, path: &str, body: Option<&Value>, headers: &[(&str, &str)]) -> (u16, Vec<u8>) {

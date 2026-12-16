@@ -2,18 +2,8 @@ use anyhow::{bail, Context, Result};
 use fieldbus_core::{blocks, units, Block};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{net::IpAddr, sync::LazyLock, time::Duration};
-
-pub static CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
-    let source: Value = serde_json::from_str(include_str!("../fieldbus_toolkit/catalog.json"))
-        .expect("catalogo incluso");
-    let generic = json!({"name":"modbus-generic","firm":"Generico","model":"Registri / bit",
-        "protocol":"Modbus","kind":"modbus","modbus":{"function":3,"registers":"0:10"}});
-    std::iter::once(generic).chain(source["drivers"].as_array().unwrap().iter().filter(|item| {
-        (item["kind"] == "modbus" && item["executable"] == true && item["modbus"].is_object())
-            || matches!(item["legacy"]["protocol"].as_str(), Some("aurora" | "refusol" | "smanet" | "smadata"))
-    }).cloned()).collect()
-});
+use crate::catalog;
+use std::{net::IpAddr, time::Duration};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Config {
@@ -51,7 +41,8 @@ impl Config {
             None => default.into(),
         };
         let driver = string("driver", "aurora-proprietary");
-        let entry = CATALOG.iter().find(|item| item["name"] == driver).context("Driver non disponibile")?;
+        let catalog = catalog::current();
+        let entry = catalog.drivers.iter().find(|item| item["name"] == driver).context("Driver non disponibile")?;
         let mut values = json!({"driver": driver});
         for (key, default, low, high) in [
             ("baudrate", 19200, 300, 115200), ("bits", 8, 7, 8), ("stopbits", 1, 1, 2),
@@ -128,8 +119,9 @@ impl Config {
         Ok(config)
     }
 
-    pub fn driver(&self) -> &'static Value {
-        CATALOG.iter().find(|item| item["name"] == self.driver).expect("driver validato")
+    /// The catalog entry of the driver; Null if the active catalog no longer has it.
+    pub fn driver(&self) -> Value {
+        catalog::current().drivers.iter().find(|item| item["name"] == self.driver).cloned().unwrap_or_default()
     }
     pub fn unit_ids(&self) -> Result<Vec<u8>> {
         if self.driver()["legacy"]["protocol"] == "refusol" {
@@ -172,7 +164,7 @@ mod tests {
 
     #[test]
     fn every_catalog_driver_has_a_valid_default_configuration() {
-        for driver in CATALOG.iter() {
+        for driver in catalog::current().drivers.iter() {
             let parity = if driver["legacy"]["protocol"] == "refusol" { "E" } else { "N" };
             let mut data = with("driver", driver["name"].clone());
             data["registers"] = driver["modbus"]["registers"].clone();
@@ -192,7 +184,7 @@ mod tests {
         assert!(!config.auto_extent());
         assert_eq!(config.register_blocks(true).unwrap(), [Block { address: 0, count: 125 }, Block { address: 125, count: 1 }]);
         // Maps whose decoder needs a layout in code are extensions, left out of the catalog.
-        assert!(CATALOG.iter().all(|driver| driver["modbus"]["decoder"]["layout"].is_null()));
+        assert!(catalog::current().drivers.iter().all(|driver| driver["modbus"]["decoder"]["layout"].is_null()));
         data["driver"] = json!("higeco-gwc");
         assert!(Config::parse(&data, true).is_err());
     }
@@ -234,10 +226,11 @@ mod tests {
         assert!(aurora(json!({})).is_ok());
         assert!(aurora(json!({"parity":"E"})).is_err());
         assert!(aurora(json!({"transport":"tcp","host":"127.0.0.1"})).is_err());
-        let refusol = CATALOG.iter().find(|item| item["legacy"]["protocol"] == "refusol").unwrap();
+        let catalog = catalog::current();
+        let refusol = catalog.drivers.iter().find(|item| item["legacy"]["protocol"] == "refusol").unwrap();
         let data = json!({"driver":refusol["name"],"device":"COM1","parity":"E","units":"0-31"});
         assert_eq!(Config::parse(&data, true).unwrap().unit_ids().unwrap().len(), 32);
-        let sma = CATALOG.iter().find(|item| item["legacy"]["protocol"] == "smanet").unwrap();
+        let sma = catalog.drivers.iter().find(|item| item["legacy"]["protocol"] == "smanet").unwrap();
         assert!(Config::parse(&json!({"driver":sma["name"],"device":"COM1","rts":"on"}), true).is_err());
     }
 

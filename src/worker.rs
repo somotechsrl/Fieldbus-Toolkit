@@ -338,6 +338,9 @@ pub fn main() -> Result<()> {
     let mut input = String::new();
     io::stdin().take(65537).read_to_string(&mut input)?;
     let data: Value = serde_json::from_str(&input).context("Configurazione worker non valida")?;
+    if data["catalog_entry"].is_object() {
+        crate::catalog::install_entry(data["catalog_entry"].clone());
+    }
     run(Config::parse(&data, true)?)
 }
 
@@ -395,7 +398,8 @@ mod tests {
     #[test]
     fn decoder_uses_catalog_scaling_only_for_its_function() {
         let mut config = Config::parse(&json!({"driver":"goodwe-gw30k-mt","device":"x"}), true).unwrap();
-        let fields = config.driver()["modbus"]["decoder"]["fields"].as_array().unwrap();
+        let driver = config.driver();
+        let fields = driver["modbus"]["decoder"]["fields"].as_array().unwrap();
         let words: BTreeMap<u16, Value> = fields.iter().flat_map(|field| field["regs"].as_array().unwrap().iter()
             .map(|address| (address.as_u64().unwrap() as u16, json!(0x4142)))).collect();
         let decoded = decode(&config, &words);

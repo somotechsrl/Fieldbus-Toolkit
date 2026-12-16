@@ -91,6 +91,25 @@ sconosciuti e i valori non finiti non vengono mostrati.
 RTS e DTR sono configurabili per Aurora/Modbus/Refusol; SMA li gestisce tramite YASDI.
 La traccia ha limiti di memoria dichiarati, con conservazione degli eventi recenti.
 
+## Aggiornamento delle mappe Modbus
+
+Il catalogo incorporato nel programma è il ripiego. Il pulsante «Aggiorna DB
+Modbus» in Configurazione mostra la fonte attiva e, su richiesta, confronta le
+mappe installate con l'ultima release del repository **privato**
+`somotechsrl/Modbus-Maps` (nuove, modificate, rimosse), poi le importa.
+
+- Serve una chiave di accesso in sola lettura (token GitHub fine-grained,
+  permesso *Contents: read* sul solo repository). Si inserisce nel dialogo ed è
+  salvata in `modbus-maps.key` accanto al database (permessi 0600), oppure si
+  passa con la variabile `FIELDBUS_MAPS_KEY`. Non viene mai mostrata né inclusa
+  nel programma.
+- Il pacchetto è verificato con il manifest (dimensione, SHA-256, versione,
+  numero di mappe) e con le regole del motore; le estensioni sono escluse.
+- Le mappe importate sono salvate in tabelle SQLite tipizzate (schema 2) e
+  restano attive ai riavvii; «Usa mappe incorporate» torna al catalogo del
+  programma. I profili salvati su mappe rimosse restano utilizzabili.
+- Nessun contatto con GitHub senza un'azione esplicita dell'utente.
+
 ## Indipendenza e motore condiviso
 
 Il programma è scritto in Rust. `vendor/fieldbus-core` contiene i lettori

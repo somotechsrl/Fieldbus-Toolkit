@@ -2,6 +2,7 @@
 
 mod adapters;
 mod api;
+mod catalog;
 mod config;
 mod jobs;
 mod process_tree;
@@ -68,7 +69,7 @@ fn self_test() -> Result<()> {
     let store = Store::open(&folder.path().join("profiles.sqlite3"))?;
     let id = store.save("Test", &json!({"driver":"aurora-proprietary","device":"COM1","units":"1-3"}))?;
     anyhow::ensure!(store.get(id)?["units"] == "1,2,3", "Profili SQLite");
-    anyhow::ensure!(config::CATALOG.len() >= 60, "Catalogo driver");
+    anyhow::ensure!(catalog::current().drivers.len() >= 60, "Catalogo driver");
     println!("Fieldbus Toolkit self-test OK");
     Ok(())
 }
