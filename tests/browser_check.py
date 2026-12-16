@@ -1,7 +1,7 @@
 import json,os,pathlib,re,subprocess,sys,time
 from playwright.sync_api import sync_playwright,expect
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-command=[os.environ['TOOLKIT_BINARY']] if 'TOOLKIT_BINARY' in os.environ else [sys.executable,'launcher.py']
+command=[os.environ['TOOLKIT_BINARY']]
 process=subprocess.Popen(command+['--no-browser'],cwd=ROOT,stdout=subprocess.PIPE,text=True)
 try:
  line=process.stdout.readline().strip();assert line.startswith('READY '),line
@@ -70,6 +70,41 @@ try:
    expect(page.locator('.diagnostic-context')).to_have_count(0)
    page.keyboard.press('Escape');expect(page.locator('#help')).not_to_be_visible()
    assert not errors,errors
+   # Multi-address tests: one summary row per address, details in a popup.
+   page.evaluate("""()=>{const ok=u=>({unit:u,values:[{field:'10',value:10,unit:'registro'},{field:'11',value:11.5,unit:'registro'}],error:'',diagnostics:[]});
+    testConfig={driver:'modbus-generic',transport:'rtu',device:'/dev/ttyUSB0',units:'1,2,3,4,5'};jobState='timeout';page=0;
+    records=[ok(1),{unit:2,values:[],error:'Registro 10, quantità 2: Timeout risposta',diagnostics:[{code:'read',title:'Lettura non riuscita',hint:'Verifica i parametri.',message:'Timeout risposta',blocks:[{address:10,count:2}]}]},
+     {...ok(3),error:'Registro 20, quantità 1: Eccezione Modbus 2',diagnostics:[{code:'read',title:'Lettura non riuscita',hint:'Verifica i parametri.',message:'Eccezione Modbus 2',blocks:[{address:20,count:1}]}]},ok(4)];render()}""")
+   expect(page.locator('#resultsHead th').first).to_have_text('Indirizzo')
+   expect(page.locator('#results tr')).to_have_count(5)
+   expect(page.locator('#devices')).to_have_text('5 indirizzi')
+   expect(page.locator('#counts')).to_have_text(re.compile(r'2 OK\s*2 errori \(1 parziale\)\s*1 non letto'))
+   expect(page.locator('#results tr').nth(1)).to_contain_text('Errore')
+   expect(page.locator('#results tr').nth(2)).to_contain_text('Parziale')
+   expect(page.locator('#results tr').nth(4)).to_contain_text('Non letto')
+   assert page.locator('#results tr').nth(4).locator('.info').count()==0
+   colors=page.locator('#results .dot').evaluate_all('(dots)=>dots.map(d=>getComputedStyle(d).backgroundColor)')
+   assert colors[:4]==['rgb(22, 142, 129)','rgb(203, 100, 104)','rgb(199, 155, 57)','rgb(22, 142, 129)'],colors
+   for row in range(5):assert page.locator('#results tr').nth(row).bounding_box()['height']<=40
+   box=page.locator('#results .info').first.bounding_box();assert box['width']==box['height']==22,box
+   assert page.evaluate('document.documentElement.scrollWidth')<=width
+   page.screenshot(path=str(ROOT/'build'/f'summary-{width}.png'),full_page=True)
+   page.locator('#results tr').first.click()
+   expect(page.locator('#helpTitle')).to_have_text('Indirizzo 1')
+   expect(page.locator('#help .address-values tbody tr')).to_have_count(2)
+   expect(page.locator('#help .address-values tbody tr').nth(1)).to_contain_text('11,5')
+   expect(page.locator('#help .diagnostic-issue')).to_have_count(0)
+   assert page.locator('#help').evaluate('(e)=>e.scrollWidth<=e.clientWidth')
+   page.locator('#closeHelp').click()
+   page.locator('#results tr').nth(2).locator('.info').focus();page.keyboard.press('Enter')
+   expect(page.locator('#helpTitle')).to_have_text('Indirizzo 3')
+   expect(page.locator('.address-outcome')).to_contain_text('Parziale')
+   expect(page.locator('#help .diagnostic-blocks li')).to_have_text('Registro 20 · quantità 1')
+   page.screenshot(path=str(ROOT/'build'/f'summary-popup-{width}.png'))
+   page.keyboard.press('Escape');expect(page.locator('#help')).not_to_be_visible()
+   page.evaluate("jobState='running';records=records.slice(0,2);render()")
+   expect(page.locator('#counts')).to_contain_text('3 in attesa')
+   expect(page.locator('#results tr').nth(4)).to_contain_text('In attesa')
    # Per-launch token and Origin checks apply even to local malicious pages.
    denied=context.request.post(base+'api/stop',data={},headers={'X-Toolkit-Token':'wrong'});assert denied.status==403
    denied=context.request.post(base+'api/stop',data={},headers={'X-Toolkit-Token':token,'Origin':'http://evil.example'});assert denied.status==403
