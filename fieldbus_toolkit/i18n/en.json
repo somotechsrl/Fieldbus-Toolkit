@@ -289,6 +289,8 @@
   "Mappa di check rapido senza registri": "Quick-check map without registers",
   "Valore non valido: quick": "Invalid value: quick",
   "Mappa {name}: mappa di check rapido non valida": "Map {name}: invalid quick-check map",
+  "Mappa {name}: role non valido": "Map {name}: invalid role",
+  "Mappa {name}: una mappa di check rapido non ha a sua volta un check": "Map {name}: a quick-check map cannot have its own check",
   "Alias": "Alias",
   "{count} alias": "{count} aliases",
   "nome precedente di una mappa unita": "former name of a merged map",
