@@ -136,7 +136,11 @@ ricompilazione dei tre progetti.
   responsabili di NoWireOS-U).
 - Emissione, rotazione e revoca delle chiavi di accesso (una per applicazione).
 - Aggiornamento dei dispositivi: solo manuale o anche pianificato.
-- PVPortal, che oggi riceve gli stessi profili decoder, resta fuori ambito.
+- PVPortal (driver nativi in `pvportal/native_drivers`, mappe importate dal
+  vecchio PHP) è una fonte da unire, su indicazione dell'utente del 16 dicembre
+  2026, e **quarto consumatore** (deciso lo stesso giorno). PVPortal è in
+  produzione: l'adeguamento come consumatore è rinviato a un intervento
+  pianificato separato, da non avviare insieme alla creazione di Modbus-Maps.
 - Estensioni (decoder a layout, oggi Higeco GWC): come descriverle,
   distribuirle e caricarle nei tre progetti. Fino ad allora sono escluse dal
   Toolkit e dal pacchetto dati.
