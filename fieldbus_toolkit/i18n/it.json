@@ -289,6 +289,8 @@
   "Mappa di check rapido senza registri": "Mappa di check rapido senza registri",
   "Valore non valido: quick": "Valore non valido: quick",
   "Mappa {name}: mappa di check rapido non valida": "Mappa {name}: mappa di check rapido non valida",
+  "Mappa {name}: role non valido": "Mappa {name}: role non valido",
+  "Mappa {name}: una mappa di check rapido non ha a sua volta un check": "Mappa {name}: una mappa di check rapido non ha a sua volta un check",
   "Alias": "Alias",
   "{count} alias": "{count} alias",
   "nome precedente di una mappa unita": "nome precedente di una mappa unita",

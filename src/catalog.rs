@@ -84,7 +84,7 @@ pub fn normalize(map: &Value, schema: u64, name: &str) -> Result<(Value, usize)>
         known(&map["modbus"], &["function", "registers", "source", "extent", "decoder"], name)?;
         return Ok((with_reads(map.clone()), 0));
     }
-    known(map, &["name", "directory", "family", "firm", "model", "description", "status", "check", "aliases",
+    known(map, &["name", "directory", "family", "firm", "model", "description", "status", "role", "check", "aliases",
         "source", "reads", "decoder", "writes"], name)?;
     let reads = map["reads"].as_array().filter(|reads| !reads.is_empty() && reads.len() <= 4)
         .with_context(|| format!("Mappa {name}: letture non valide"))?;
@@ -153,7 +153,7 @@ pub fn merge(remote: &[Value], configured: &[String], info: Value, vocabulary: V
         let name = item["name"].as_str().unwrap_or_default();
         if let Some(map) = remote.iter().find(|map| map["name"] == name) {
             let mut entry = item.clone();
-            for key in ["directory", "family", "firm", "model", "description", "check", "aliases"] {
+            for key in ["directory", "family", "firm", "model", "description", "role", "check", "aliases"] {
                 if !map[key].is_null() {
                     entry[key] = map[key].clone();
                 }
@@ -170,7 +170,7 @@ pub fn merge(remote: &[Value], configured: &[String], info: Value, vocabulary: V
     }
     for map in remote.iter().filter(|map| !EMBEDDED.iter().any(|item| item["name"] == map["name"])) {
         let mut entry = json!({"name":map["name"],"directory":map["directory"],"family":map["family"],
-            "firm":map["firm"],"model":map["model"],"description":map["description"],"check":map["check"],"aliases":map["aliases"],"protocol":"Modbus",
+            "firm":map["firm"],"model":map["model"],"description":map["description"],"role":map["role"],"check":map["check"],"aliases":map["aliases"],"protocol":"Modbus",
             "kind":"modbus","executable":true,"modbus":map["modbus"]});
         entry.as_object_mut().unwrap().retain(|_, value| !value.is_null());
         drivers.push(entry);
@@ -204,7 +204,7 @@ pub fn compare(active: &[Value], remote: &[Value]) -> Vec<Value> {
     for map in remote {
         match active.iter().find(|item| item["name"] == map["name"]) {
             None => changes.push(label(map, "added")),
-            Some(item) if ["firm", "model", "description", "check", "aliases"].iter().any(|key| !map[key].is_null() && item[key] != map[key])
+            Some(item) if ["firm", "model", "description", "role", "check", "aliases"].iter().any(|key| !map[key].is_null() && item[key] != map[key])
                 || map["modbus"].as_object().into_iter().flatten().any(|(key, value)| !same(key, &item["modbus"][key], value))
                 || item["modbus"].as_object().into_iter().flatten().any(|(key, _)| map["modbus"][key].is_null()) =>
                 changes.push(label(map, "changed")),
@@ -281,6 +281,8 @@ fn check_map(map: &Value, name: &str) -> Result<()> {
     for key in ["directory", "family", "description", "status"] {
         ensure!(map[key].is_null() || text(&map[key], 500).is_some(), "Mappa {name}: {key} non valido");
     }
+    // Format 2 marks quick-check maps explicitly; the only role is "check".
+    ensure!(map["role"].is_null() || map["role"] == "check", "Mappa {name}: role non valido");
     let modbus = &map["modbus"];
     ensure!(modbus["source"].is_null() || text(&modbus["source"], 500).is_some(), "Mappa {name}: source non valido");
     let reads = modbus["reads"].as_array().with_context(|| format!("Mappa {name}: letture non valide"))?;
@@ -408,14 +410,17 @@ pub fn verify(manifest: &Value, data: &[u8], translation: Option<&[u8]>) -> Resu
             target = map["name"].as_str().unwrap_or_default());
     }
     let extensions = extensions.iter().filter_map(|map| map["name"].as_str().map(str::to_owned)).collect();
-    // Quick-check links name another map of the same bundle, without chains.
+    // Quick-check links name another map of the same bundle, without chains; in
+    // format 2 the target carries role "check" and a map with a role has no link.
     for map in &maps {
+        let name = map["name"].as_str().unwrap_or_default();
         if map["check"].is_null() {
             continue;
         }
-        let name = map["name"].as_str().unwrap_or_default();
+        ensure!(map["role"].is_null(), "Mappa {name}: una mappa di check rapido non ha a sua volta un check");
         let target = text(&map["check"], 64).and_then(|check| maps.iter().find(|item| item["name"] == check && item["name"] != map["name"]));
-        ensure!(target.is_some_and(|target| target["check"].is_null()), "Mappa {name}: mappa di check rapido non valida");
+        ensure!(target.is_some_and(|target| target["check"].is_null() && (schema == 1 || target["role"] == "check")),
+            "Mappa {name}: mappa di check rapido non valida");
     }
     let vocabulary = if schema == 2 {
         let translation = translation.and_then(|data| serde_json::from_slice::<Value>(data).ok());
@@ -515,6 +520,48 @@ pub mod tests {
         let sha256 = hex::encode(Sha256::digest(&data));
         let manifest = json!({"schema_version":2,"version":&sha256[..16],"sha256":sha256,"size":data.len(),"map_count":1,"bundle":"catalog-v2.json"});
         (manifest, data, serde_json::to_vec(&vocabulary("en", "Active power", "Digital output n")).unwrap())
+    }
+
+    /// A format 2 bundle of maps, without vocabulary terms.
+    pub fn bundle_v2_maps(maps: &[Value]) -> (Value, Vec<u8>) {
+        let vocabulary = json!({"schema_version":1,"language":"it","description":"v","rules":[],"fields":[],"patterns":[],"writes":[],"write_patterns":[]});
+        let data = serde_json::to_vec(&json!({"schema_version":2,"vocabulary":vocabulary,"maps":maps})).unwrap();
+        let sha256 = hex::encode(Sha256::digest(&data));
+        (json!({"schema_version":2,"version":&sha256[..16],"sha256":sha256,"size":data.len(),"map_count":maps.len()}), data)
+    }
+
+    /// A full format 2 map linked to its quick-check map, marked with role "check".
+    pub fn check_pair() -> [Value; 2] {
+        let map = |name: &str| json!({"name":name,"directory":format!("abb/{name}"),"family":"abb","firm":"ABB","model":"PRO-33",
+            "status":"active","reads":[{"function":3,"registers":"3:16"}],
+            "decoder":{"kind":"inverter","fields":[{"name":"power_active","regs":[7],"type":"signed","factor":100,"unit":"W"}]}});
+        let (mut full, mut check) = (map("abb-pro33"), map("abb-pro33-check"));
+        full["check"] = json!("abb-pro33-check");
+        check["role"] = json!("check");
+        [full, check]
+    }
+
+    #[test]
+    fn format_two_quick_check_maps_carry_their_role() {
+        let (manifest, data) = bundle_v2_maps(&check_pair());
+        let verified = verify(&manifest, &data, None).unwrap();
+        assert_eq!(verified.maps[1]["role"], "check");
+        let catalog = merge(&verified.maps, &[], json!({}), Vec::new());
+        assert_eq!(find(&catalog.drivers, "abb-pro33-check").unwrap()["role"], "check");
+        assert!(compare(&maps(&catalog), &verified.maps).is_empty());
+        let mut changed = verified.maps.clone();
+        changed[1].as_object_mut().unwrap().remove("role");
+        assert_eq!(compare(&changed, &verified.maps)[0]["change"], "changed");
+        for (label, change) in [
+            ("unknown role", &(|maps: &mut [Value; 2]| maps[1]["role"] = json!("telemetry")) as &dyn Fn(&mut [Value; 2])),
+            ("check target without role", &|maps: &mut [Value; 2]| { maps[1].as_object_mut().unwrap().remove("role"); }),
+            ("map with role and check", &|maps: &mut [Value; 2]| maps[0]["role"] = json!("check")),
+        ] {
+            let mut maps = check_pair();
+            change(&mut maps);
+            let (manifest, data) = bundle_v2_maps(&maps);
+            assert!(verify(&manifest, &data, None).is_err(), "{label}");
+        }
     }
 
     #[test]

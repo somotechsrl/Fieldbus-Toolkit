@@ -27,13 +27,15 @@ impl Store {
         let version: u32 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => transaction.execute_batch(concat!(include_str!("schema.sql"), include_str!("schema-v2.sql"), include_str!("schema-v3.sql"),
-                include_str!("schema-v4.sql"), include_str!("schema-v5.sql")))?,
+                include_str!("schema-v4.sql"), include_str!("schema-v5.sql"), include_str!("schema-v6.sql")))?,
             1 => transaction.execute_batch(concat!(include_str!("schema-v2.sql"), include_str!("schema-v3.sql"), include_str!("schema-v4.sql"),
-                include_str!("schema-v5.sql")))?,
-            2 => transaction.execute_batch(concat!(include_str!("schema-v3.sql"), include_str!("schema-v4.sql"), include_str!("schema-v5.sql")))?,
-            3 => transaction.execute_batch(concat!(include_str!("schema-v4.sql"), include_str!("schema-v5.sql")))?,
-            4 => transaction.execute_batch(include_str!("schema-v5.sql"))?,
-            5 => (),
+                include_str!("schema-v5.sql"), include_str!("schema-v6.sql")))?,
+            2 => transaction.execute_batch(concat!(include_str!("schema-v3.sql"), include_str!("schema-v4.sql"), include_str!("schema-v5.sql"),
+                include_str!("schema-v6.sql")))?,
+            3 => transaction.execute_batch(concat!(include_str!("schema-v4.sql"), include_str!("schema-v5.sql"), include_str!("schema-v6.sql")))?,
+            4 => transaction.execute_batch(concat!(include_str!("schema-v5.sql"), include_str!("schema-v6.sql")))?,
+            5 => transaction.execute_batch(include_str!("schema-v6.sql"))?,
+            6 => (),
             _ => bail!("Versione del database profili non supportata: {version}"),
         }
         sync_drivers(&transaction, &catalog::current())?;
@@ -71,9 +73,9 @@ impl Store {
         let text = |value: &Value| value.as_str().map(str::to_owned);
         for map in &verified.maps {
             let modbus = &map["modbus"];
-            let id: i64 = transaction.query_row("INSERT INTO catalog_maps(catalog_id,name,directory,family,firm,model,description,status,source)
-                VALUES(?,?,?,?,?,?,?,?,?) RETURNING id", params![catalog, text(&map["name"]), text(&map["directory"]), text(&map["family"]),
-                text(&map["firm"]), text(&map["model"]), text(&map["description"]), text(&map["status"]), text(&modbus["source"])], |row| row.get(0))?;
+            let id: i64 = transaction.query_row("INSERT INTO catalog_maps(catalog_id,name,directory,family,firm,model,description,status,source,role)
+                VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id", params![catalog, text(&map["name"]), text(&map["directory"]), text(&map["family"]),
+                text(&map["firm"]), text(&map["model"]), text(&map["description"]), text(&map["status"]), text(&modbus["source"]), text(&map["role"])], |row| row.get(0))?;
             for (ordinal, alias) in catalog::aliases(map).enumerate() {
                 transaction.execute("INSERT INTO catalog_map_aliases(map_id,ordinal,name) VALUES(?,?,?)", params![id, ordinal, alias])?;
             }
@@ -254,7 +256,7 @@ fn active_maps(db: &Connection) -> Result<Option<(Value, Vec<Value>, Vec<Value>)
     ).optional()? else { return Ok(None) };
     let mut maps = Vec::new();
     let mut query = db.prepare("SELECT m.id,m.name,m.directory,m.family,m.firm,m.model,m.description,m.status,m.source,
-        d.id,d.kind,d.class_name,d.model,d.rated_power_w,c.name FROM catalog_maps m LEFT JOIN map_decoders d ON d.map_id=m.id
+        d.id,d.kind,d.class_name,d.model,d.rated_power_w,c.name,m.role FROM catalog_maps m LEFT JOIN map_decoders d ON d.map_id=m.id
         LEFT JOIN catalog_maps c ON c.id=m.check_map_id WHERE m.catalog_id=? ORDER BY m.id")?;
     let mut reads = db.prepare("SELECT id,function,extent FROM catalog_reads WHERE map_id=? ORDER BY ordinal")?;
     let mut blocks = db.prepare("SELECT address,quantity FROM read_blocks WHERE read_id=? ORDER BY ordinal")?;
@@ -276,7 +278,7 @@ fn active_maps(db: &Connection) -> Result<Option<(Value, Vec<Value>, Vec<Value>)
         }
         let first = list.first().cloned().unwrap_or_default();
         let mut map = json!({"name":text(1)?,"directory":text(2)?,"family":text(3)?,"firm":text(4)?,"model":text(5)?,"description":text(6)?,
-            "status":text(7)?,"check":text(14)?,"aliases":aliases.query_map([id], |row| row.get::<_, String>(0))?
+            "status":text(7)?,"role":text(15)?,"check":text(14)?,"aliases":aliases.query_map([id], |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?,"modbus":{"function":first["function"],"registers":first["registers"],
                 "extent":first["extent"],"source":text(8)?,"reads":list}});
         if let Some(decoder) = row.get::<_, Option<i64>>(9)? {
@@ -378,7 +380,7 @@ mod tests {
         let id = store.save("Banco", &json!({"driver":"modbus-generic","units":"5"})).unwrap();
         let path = folder.path().join("profiles.sqlite3");
         assert_eq!(Store::open(&path).unwrap().get(id).unwrap()["units"], "5");
-        Connection::open(&path).unwrap().pragma_update(None, "user_version", 6).unwrap();
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", 7).unwrap();
         assert!(Store::open(&path).is_err());
     }
 
@@ -392,7 +394,7 @@ mod tests {
         drop(db);
         let store = Store::open(&path).unwrap();
         let db = store.connect().unwrap();
-        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0)).unwrap(), 5);
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0)).unwrap(), 6);
         let quick: i64 = db.query_row("SELECT count(*) FROM pragma_table_info('profiles') WHERE name='quick'", [], |row| row.get(0)).unwrap();
         assert_eq!(quick, 1);
         let firm: String = db.query_row("SELECT firm FROM drivers WHERE name='modbus-generic'", [], |row| row.get(0)).unwrap();
@@ -461,6 +463,19 @@ mod tests {
     }
 
     #[test]
+    fn quick_check_roles_roundtrip() {
+        let (_folder, store) = store();
+        let (manifest, data) = catalog::tests::bundle_v2_maps(&catalog::tests::check_pair());
+        let verified = catalog::verify(&manifest, &data, None).unwrap();
+        let bundle = Bundle { verified, tag: "v2".into(), url: "u".into(), published_at: "p".into() };
+        store.import(&bundle).unwrap();
+        let db = store.connect().unwrap();
+        let (_, maps, _) = active_maps(&db).unwrap().unwrap();
+        assert_eq!(maps, bundle.verified.maps, "the role is a typed column of its map");
+        assert!(db.execute("UPDATE catalog_maps SET role='other'", []).is_err(), "only the check role is stored");
+    }
+
+    #[test]
     fn version_four_imports_are_migrated_to_reads() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("profiles.sqlite3");
@@ -474,7 +489,7 @@ mod tests {
         drop(db);
         let store = Store::open(&path).unwrap();
         let db = store.connect().unwrap();
-        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0)).unwrap(), 5);
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0)).unwrap(), 6);
         let (_, maps, _) = active_maps(&db).unwrap().unwrap();
         assert_eq!(maps[0]["modbus"], json!({"function":4,"registers":"0:125 125:5","extent":"auto",
             "reads":[{"function":4,"registers":"0:125 125:5","extent":"auto"}]}));
