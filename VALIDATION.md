@@ -148,3 +148,14 @@ Verifica e importazione della release reale Modbus-Maps `v2026.12.16.2`
 (118 mappe, 45 driver con mappa rapida); check rapido di `sungrow-default` su
 dispositivo TCP simulato: una sola richiesta (funzione 4, 4989:22), 7 campi
 decodificati. Modbus-Maps è solo letto: nessuna scrittura dal Toolkit.
+
+## Release 0.1.12 — 16 dicembre 2026
+
+Alias di Modbus-Maps e avviso di nuove versioni. Build con `tools/release.py`
+(64 test, manuali IT/EN, DEB, ZIP, MSI), `deb_check`, `deb_usb_check`,
+`windows_check`, `msi_check` (anche aggiornamento da 0.1.11) superati.
+Release reale Modbus-Maps `v2026.12.16.4`: 122 voci verificate, 112 mappe
+uniche, 10 alias risolti alla mappa canonica senza doppioni nel catalogo.
+Avviso di aggiornamento in Chromium a 1440 e 390 pixel (IT/EN) con GitHub
+simulato: barra di stato a 64/80 px invariati, scorrimento interno su mobile,
+nessuno scorrimento orizzontale. Modbus-Maps è solo letto.
