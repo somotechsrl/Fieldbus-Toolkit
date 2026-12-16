@@ -5,6 +5,15 @@ use serde_json::{json, Value};
 use crate::catalog;
 use std::{net::IpAddr, time::Duration};
 
+/// One read of a test: a function code and its register (or bit) windows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Read {
+    pub function: u8,
+    pub blocks: Vec<Block>,
+    /// The last window is an upper bound of a device area (`extent = "auto"`).
+    pub auto: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Config {
     pub driver: String,
@@ -110,7 +119,9 @@ impl Config {
         }
         let units = config.unit_ids()?;
         config.units = units.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
-        let blocks = config.register_blocks(true)?;
+        let entry = catalog::find(&catalog.drivers, config.map()).cloned().unwrap_or_default();
+        let reads = config.reads_of(&entry)?;
+        let blocks: Vec<&Block> = reads.iter().flat_map(|read| &read.blocks).collect();
         if blocks.len() > 256 || units.len() * blocks.iter().map(|block| usize::from(block.count)).sum::<usize>() > 100000 {
             bail!("Test troppo esteso: ridurre indirizzi o registri");
         }
@@ -173,9 +184,23 @@ impl Config {
     pub fn register_blocks(&self, merge: bool) -> Result<Vec<Block>> {
         blocks(&self.registers, merge)
     }
-    /// The driver map is an upper bound of a device area (`modbus.extent = "auto"`).
-    pub fn auto_extent(&self) -> bool {
-        self.driver()["modbus"]["extent"] == "auto"
+    /// The reads of the test, see [`Config::reads_of`].
+    pub fn reads(&self) -> Result<Vec<Read>> {
+        self.reads_of(&self.driver())
+    }
+    /// The form read first (function and registers, possibly edited); when it keeps the
+    /// function of the map's first read, the map's other reads follow as published.
+    fn reads_of(&self, driver: &Value) -> Result<Vec<Read>> {
+        let mut reads = vec![Read { function: self.function, blocks: self.register_blocks(true)?, auto: driver["modbus"]["extent"] == "auto" }];
+        if driver["modbus"]["function"].as_u64() == Some(self.function.into()) {
+            for read in driver["modbus"]["reads"].as_array().into_iter().flatten().skip(1) {
+                let function = read["function"].as_u64().and_then(|function| u8::try_from(function).ok())
+                    .filter(|function| (1..=4).contains(function) && reads.iter().all(|read| read.function != *function))
+                    .context("Lettura della mappa non valida")?;
+                reads.push(Read { function, blocks: blocks(read["registers"].as_str().unwrap_or_default(), true)?, auto: read["extent"] == "auto" });
+            }
+        }
+        Ok(reads)
     }
     pub fn timeout(&self) -> Duration {
         Duration::from_millis(self.timeout_ms)
@@ -221,7 +246,7 @@ mod tests {
     fn long_blocks_are_split_and_extensions_are_not_offered() {
         let mut data = json!({"driver":"modbus-generic","transport":"tcp","host":"127.0.0.1","registers":"0:126"});
         let config = Config::parse(&data, true).unwrap();
-        assert!(!config.auto_extent());
+        assert!(!config.reads().unwrap()[0].auto);
         assert_eq!(config.register_blocks(true).unwrap(), [Block { address: 0, count: 125 }, Block { address: 125, count: 1 }]);
         // Maps whose decoder needs a layout in code are extensions, left out of the catalog.
         assert!(catalog::current().drivers.iter().all(|driver| driver["modbus"]["decoder"]["layout"].is_null()));

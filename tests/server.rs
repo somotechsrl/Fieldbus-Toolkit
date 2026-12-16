@@ -205,6 +205,93 @@ fn quick_check_reads_the_linked_map() {
     assert!(refused["error"].as_str().unwrap().contains("check rapido"), "{refused}");
 }
 
+/// A public GitHub repository whose release carries both formats and the English vocabulary.
+fn github_v2(maps: serde_json::Value, english: serde_json::Value) -> String {
+    use sha2::{Digest, Sha256};
+    let italian = json!({"schema_version":1,"language":"it","description":"v","rules":[],
+        "fields":[{"name":"power_active","unit":"W","class":"Potenza","description":"Potenza attiva"}],
+        "patterns":[{"name":"digital_output_{n}","unit":null,"class":"Ingressi e uscite","description":"Uscita digitale n"}],
+        "writes":[],"write_patterns":[]});
+    let data = serde_json::to_vec(&json!({"schema_version":2,"vocabulary":italian,"maps":maps})).unwrap();
+    let sha256 = hex::encode(Sha256::digest(&data));
+    let manifest = serde_json::to_vec(&json!({"schema_version":2,"version":&sha256[..16],"sha256":sha256,
+        "size":data.len(),"map_count":maps.as_array().unwrap().len(),"bundle":"catalog-v2.json"})).unwrap();
+    let english = serde_json::to_vec(&english).unwrap();
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.server_addr());
+    // The format 1 assets answer 404: only format 2 may be used.
+    let release = serde_json::to_vec(&json!({"tag_name":"v2026.12.17","html_url":"https://github.com/somotechsrl/Modbus-Maps/releases/v2026.12.17",
+        "published_at":"2026-12-17T10:00:00Z","assets":[{"name":"manifest.json","browser_download_url":format!("{base}/missing")},
+        {"name":"catalog.json","browser_download_url":format!("{base}/missing")},
+        {"name":"manifest-v2.json","browser_download_url":format!("{base}/assets/1")},
+        {"name":"catalog-v2.json","browser_download_url":format!("{base}/assets/2")},
+        {"name":"fields_en.json","browser_download_url":format!("{base}/assets/3")}]})).unwrap();
+    thread::spawn(move || {
+        for request in server.incoming_requests() {
+            let body = match request.url() {
+                "/releases/latest" => Some(release.clone()),
+                "/assets/1" => Some(manifest.clone()),
+                "/assets/2" => Some(data.clone()),
+                "/assets/3" => Some(english.clone()),
+                _ => None,
+            };
+            let _ = match body {
+                Some(body) => request.respond(tiny_http::Response::from_data(body)),
+                None => request.respond(tiny_http::Response::empty(404)),
+            };
+        }
+    });
+    base
+}
+
+#[test]
+fn format_two_maps_read_every_function_and_explain_fields() {
+    let map = json!({"name":"acme-m1","directory":"acme/m1","family":"acme","firm":"Acme","model":"M1","description":"Prova","status":"active",
+        "source":"Acme M1","reads":[{"function":3,"registers":"100:2"},{"function":1,"registers":"0:4"}],
+        "decoder":{"kind":"meter","model":"M1","fields":[
+            {"name":"power_active","function":3,"regs":[100,101],"type":"ulong","factor":1,"unit":"W"},
+            {"name":"digital_output_1","function":1,"regs":[0],"type":"bool","factor":1,"unit":null}]},
+        "writes":[{"name":"reset_energy","function":6,"regs":[200],"type":"unsigned","factor":1,"unit":null,"description":"Azzera"}]});
+    let english = json!({"schema_version":1,"language":"en","description":"v","rules":[],
+        "fields":[{"name":"power_active","unit":"W","class":"Power","description":"Active power"}],
+        "patterns":[{"name":"digital_output_{n}","unit":null,"class":"Inputs and outputs","description":"Digital output n"}],
+        "writes":[],"write_patterns":[]});
+    let base = github_v2(json!([map]), english);
+    let folder = tempfile::tempdir().unwrap();
+    let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base), ("FIELDBUS_RELEASES_REPOSITORY", "http://127.0.0.1:9")]);
+    let (code, check) = server.api("/api/maps/check", Some(json!({})));
+    assert_eq!(code, 200, "{check}");
+    assert_eq!((check["remote"]["maps"].as_u64(), check["remote"]["writes"].as_u64(), check["remote"]["vocabulary"].as_u64()), (Some(1), Some(1), Some(2)));
+    assert_eq!(server.api("/api/maps/import", Some(json!({"version":check["remote"]["version"]}))).0, 200);
+    let (_, catalog) = server.api("/api/catalog", None);
+    let entry = catalog["drivers"].as_array().unwrap().iter().find(|item| item["name"] == "acme-m1").unwrap().clone();
+    assert_eq!(entry["modbus"]["reads"].as_array().unwrap().len(), 2);
+    assert!(entry.get("writes").is_none() && entry["modbus"].get("writes").is_none(), "writes are never offered");
+    assert_eq!(catalog["vocabulary"][0]["texts"]["en"]["description"], "Active power");
+
+    // The form shows the first read; the test reads both functions on one connection.
+    let (port, device) = tcp_device(false);
+    let (status, started) = server.api("/api/start", Some(json!({"driver":"acme-m1","transport":"tcp","host":"127.0.0.1",
+        "port":port,"units":"7","function":3,"registers":"100:2","budget_s":5})));
+    assert_eq!(status, 200, "{started}");
+    let state = server.wait();
+    assert_eq!(state["state"], "done", "{state}");
+    let frames = device.join().unwrap();
+    let requests: Vec<_> = frames.iter().map(|frame| (frame[7], u16::from_be_bytes([frame[8], frame[9]]), u16::from_be_bytes([frame[10], frame[11]]))).collect();
+    assert_eq!(requests, [(3, 100, 2), (1, 0, 4)]);
+    let result = state["events"].as_array().unwrap().iter().find(|event| event["kind"] == "result").unwrap().clone();
+    let value = |field: &str| result["values"].as_array().unwrap().iter().find(|row| row["field"] == field).map(|row| row["value"].clone());
+    assert_eq!((value("power_active"), value("digital_output_1")), (Some(json!(100u64 << 16 | 101)), Some(json!(true))), "{result}");
+
+    // A different function in the form is a custom single read.
+    let (port, device) = tcp_device(false);
+    let (status, _) = server.api("/api/start", Some(json!({"driver":"acme-m1","transport":"tcp","host":"127.0.0.1",
+        "port":port,"units":"7","function":4,"registers":"0:2","budget_s":5})));
+    assert_eq!(status, 200);
+    server.wait();
+    assert_eq!(device.join().unwrap().len(), 1);
+}
+
 #[test]
 fn missing_releases_are_reported() {
     let folder = tempfile::tempdir().unwrap();

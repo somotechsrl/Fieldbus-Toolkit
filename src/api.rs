@@ -177,7 +177,10 @@ impl App {
             .find_map(|(name, value)| (name == key).then_some(value));
         if request.method() == &Method::Get {
             Ok(match path {
-                "/api/catalog" => Body::json(json!({"drivers":catalog::current().drivers,"version":VERSION,"maps":self.maps()})),
+                "/api/catalog" => {
+                    let catalog = catalog::current();
+                    Body::json(json!({"drivers":catalog.drivers,"vocabulary":catalog.vocabulary,"version":VERSION,"maps":self.maps()}))
+                }
                 "/api/maps" => Body::json(self.maps()),
                 "/api/updates" => Body::json(crate::updates::check(&catalog::current().info)),
                 "/api/ports" => Body::json(json!({"ports":adapters::ports()?})),
@@ -231,15 +234,16 @@ impl App {
                 }
                 "/api/maps/check" => {
                     let bundle = catalog::fetch()?;
-                    let changes = catalog::compare(&catalog::maps(&catalog::current()), &bundle.maps);
-                    let remote = json!({"version":bundle.version,"tag":bundle.tag,"url":bundle.url,"published_at":bundle.published_at,
-                        "maps":bundle.maps.len(),"extensions":bundle.extensions});
+                    let verified = &bundle.verified;
+                    let changes = catalog::compare(&catalog::maps(&catalog::current()), &verified.maps);
+                    let remote = json!({"version":verified.version,"tag":bundle.tag,"url":bundle.url,"published_at":bundle.published_at,
+                        "maps":verified.maps.len(),"extensions":verified.extensions,"writes":verified.writes,"vocabulary":verified.vocabulary.len()});
                     *self.checked.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(bundle);
                     Body::json(json!({"maps":self.maps(),"remote":remote,"changes":changes}))
                 }
                 "/api/maps/import" => {
                     let mut checked = self.checked.lock().unwrap_or_else(|poison| poison.into_inner());
-                    let bundle = checked.as_ref().filter(|bundle| data["version"] == bundle.version.as_str())
+                    let bundle = checked.as_ref().filter(|bundle| data["version"] == bundle.verified.version.as_str())
                         .context("Verificare di nuovo le mappe su GitHub prima di importarle")?;
                     self.store.import(bundle)?;
                     *checked = None;

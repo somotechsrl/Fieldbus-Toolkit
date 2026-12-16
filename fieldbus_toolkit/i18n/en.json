@@ -298,6 +298,17 @@
   "Alias {name}: definizione diversa da {target}": "Alias {name}: definition differs from {target}",
   "Nuova versione di Fieldbus Toolkit: {version} (in uso {current}). Scaricala da {url}": "New Fieldbus Toolkit version: {version} (running {current}). Download it from {url}",
   "Nuove mappe Modbus su GitHub: {tag}. Usa «Aggiorna DB Modbus»": "New Modbus maps on GitHub: {tag}. Use “Update Modbus DB”",
-  "Nessuna release pubblicata su GitHub": "No release published on GitHub"
+  "Nessuna release pubblicata su GitHub": "No release published on GitHub",
+  "Mappa {name}: letture non valide": "Map {name}: invalid reads",
+  "Mappa {name}: scritture non valide": "Map {name}: invalid writes",
+  "Vocabolario dei campi non valido": "Invalid field vocabulary",
+  "Lettura della mappa non valida": "Invalid map read",
+  "Apparecchio {n} del gateway": "Gateway device {n}",
+  "Fattore di scala SunSpec di {field}": "SunSpec scale factor of {field}",
+  "Campo proprio del costruttore": "Manufacturer-specific field",
+  "Classe": "Class",
+  "{count} scritture ignorate (sola lettura)": "{count} writes ignored (read only)",
+  "Sì": "Yes",
+  "No": "No"
  }
 }

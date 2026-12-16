@@ -214,15 +214,22 @@ fn scaled(value: Number, factor: &Value) -> Option<Value> {
     value.as_f64().is_some_and(f64::is_finite).then_some(value)
 }
 
-fn decode(config: &Config, words: &BTreeMap<u16, Value>) -> Vec<Value> {
+/// Decoded fields of the map, each read with the function of its read; raw words
+/// (prefixed by the function when the test has more reads) when nothing decodes.
+fn decode(config: &Config, words: &BTreeMap<(u8, u16), Value>) -> Vec<Value> {
     let driver = config.driver();
     let fields = driver["modbus"]["decoder"]["fields"].as_array();
-    if let Some(fields) = fields.filter(|_| driver["modbus"]["function"] == config.function) {
+    let primary = driver["modbus"]["function"].as_u64().and_then(|function| u8::try_from(function).ok());
+    if let Some(fields) = fields.filter(|_| primary == Some(config.function)) {
         let decoded: Vec<_> = fields.iter().filter_map(|field| {
-            let raw = field["regs"].as_array()?.iter().map(|address| {
-                let address = u16::try_from(address.as_u64()?).ok()?;
-                u16::try_from(words.get(&address)?.as_u64()?).ok()
-            }).collect::<Option<Vec<_>>>()?;
+            let function = field["function"].as_u64().and_then(|function| u8::try_from(function).ok()).or(primary)?;
+            let addresses = field["regs"].as_array()?.iter().map(|address| u16::try_from(address.as_u64()?).ok()).collect::<Option<Vec<_>>>()?;
+            // Coils and discrete inputs (functions 1, 2) are single bits.
+            if function < 3 {
+                let bit = words.get(&(function, *addresses.first()?))?.as_bool()?;
+                return Some(json!({"field":field["name"].as_str()?,"value":bit,"unit":field["unit"].as_str().unwrap_or("")}));
+            }
+            let raw = addresses.iter().map(|address| u16::try_from(words.get(&(function, *address))?.as_u64()?).ok()).collect::<Option<Vec<_>>>()?;
             let value = if matches!(field["type"].as_str(), Some("string" | "ascii")) {
                 let text: String = raw.into_iter().flat_map(u16::to_be_bytes)
                     .map(|byte| if byte.is_ascii() { char::from(byte) } else { '\u{fffd}' }).collect();
@@ -237,8 +244,10 @@ fn decode(config: &Config, words: &BTreeMap<u16, Value>) -> Vec<Value> {
             return decoded;
         }
     }
-    let unit = if config.function < 3 { "bit" } else { "registro" };
-    words.iter().map(|(address, value)| json!({"field":address.to_string(),"value":value,"unit":unit})).collect()
+    let several = words.keys().any(|(function, _)| *function != config.function);
+    words.iter().map(|((function, address), value)| json!({
+        "field": if several { format!("FC{function} {address}") } else { address.to_string() },
+        "value": value, "unit": if *function < 3 { "bit" } else { "registro" }})).collect()
 }
 
 fn run_modbus(config: &Config, frames: &mut Frames, retry: Retry) -> Result<()> {
@@ -248,44 +257,49 @@ fn run_modbus(config: &Config, frames: &mut Frames, retry: Retry) -> Result<()> 
         "tcp" => Transport::Tcp,
         _ => bail!("Trasporto non valido"),
     };
-    let blocks = config.register_blocks(true)?;
+    let reads = config.reads()?;
     let mut transaction = 0u16;
     for unit in config.unit_ids()? {
         let mut words = BTreeMap::new();
         let mut errors = Vec::new();
         let mut wire = None;
-        let windows = read_area(&blocks, config.auto_extent(), |block| retry.run_unless(|| {
-            if wire.is_none() {
-                wire = Some(connect(config)?);
-            }
-            transaction = transaction.wrapping_add(1);
-            let mut tracer = Wire { stream: wire.take(), frames: &mut *frames, timeout: config.timeout(),
-                deadline: Instant::now(), received: Vec::new() };
-            let response = modbus::read(&mut tracer, transport, transaction, unit, config.function, block);
-            tracer.flush_trace();
-            // Reopen TCP after a failure so a delayed response cannot be read as the next reply;
-            // an exception is a complete reply and keeps the connection.
-            if transport != Transport::Tcp || response.as_ref().map_or_else(|error| error.is::<modbus::Exception>(), |_| true) {
-                wire = Some(tracer.into_stream());
-            }
-            response
-        }, modbus::illegal_address), || ());
-        for (block, outcome) in windows {
-            match outcome {
-                Ok(values) => words.extend(values.into_iter().enumerate().map(|(offset, value)| (block.address + offset as u16, value))),
-                Err(error) => errors.push((Some(block), format!("{error:#}"))),
+        // The reads of the map one after the other, on the same connection.
+        for read in &reads {
+            let windows = read_area(&read.blocks, read.auto, |block| retry.run_unless(|| {
+                if wire.is_none() {
+                    wire = Some(connect(config)?);
+                }
+                transaction = transaction.wrapping_add(1);
+                let mut tracer = Wire { stream: wire.take(), frames: &mut *frames, timeout: config.timeout(),
+                    deadline: Instant::now(), received: Vec::new() };
+                let response = modbus::read(&mut tracer, transport, transaction, unit, read.function, block);
+                tracer.flush_trace();
+                // Reopen TCP after a failure so a delayed response cannot be read as the next reply;
+                // an exception is a complete reply and keeps the connection.
+                if transport != Transport::Tcp || response.as_ref().map_or_else(|error| error.is::<modbus::Exception>(), |_| true) {
+                    wire = Some(tracer.into_stream());
+                }
+                response
+            }, modbus::illegal_address), || ());
+            for (block, outcome) in windows {
+                match outcome {
+                    Ok(values) => words.extend(values.into_iter().enumerate()
+                        .map(|(offset, value)| ((read.function, block.address + offset as u16), value))),
+                    Err(error) => errors.push((Some(block), format!("{error:#}"))),
+                }
             }
         }
         if config.driver()["protocol"].as_str().is_some_and(|protocol| protocol.starts_with("SunSpec")) {
-            if let Some((&start, first)) = words.first_key_value() {
-                let next = start.checked_add(1).and_then(|next| words.get(&next)).and_then(Value::as_u64);
+            let first = words.range((config.function, 0)..=(config.function, u16::MAX)).next().map(|(&(_, start), value)| (start, value.clone()));
+            if let Some((start, first)) = first {
+                let next = start.checked_add(1).and_then(|next| words.get(&(config.function, next))).and_then(Value::as_u64);
                 if (first.as_u64(), next) != (Some(0x5375), Some(0x6E53)) {
                     errors.push((None, "Firma SunSpec assente alla base selezionata: verificare la mappa del dispositivo".into()));
                 }
             }
         }
         let decoded = decode(config, &words);
-        let registers = words.into_iter().map(|(address, value)| json!({"address":address,"value":value})).collect();
+        let registers = words.into_iter().map(|((function, address), value)| json!({"function":function,"address":address,"value":value})).collect();
         result(json!(unit), decoded, registers, errors)?;
     }
     Ok(())
@@ -400,8 +414,8 @@ mod tests {
         let mut config = Config::parse(&json!({"driver":"goodwe-gw30k-mt","device":"x"}), true).unwrap();
         let driver = config.driver();
         let fields = driver["modbus"]["decoder"]["fields"].as_array().unwrap();
-        let words: BTreeMap<u16, Value> = fields.iter().flat_map(|field| field["regs"].as_array().unwrap().iter()
-            .map(|address| (address.as_u64().unwrap() as u16, json!(0x4142)))).collect();
+        let words: BTreeMap<(u8, u16), Value> = fields.iter().flat_map(|field| field["regs"].as_array().unwrap().iter()
+            .map(|address| ((3, address.as_u64().unwrap() as u16), json!(0x4142)))).collect();
         let decoded = decode(&config, &words);
         assert_eq!(decoded.len(), fields.len());
         for (field, row) in fields.iter().zip(&decoded) {
@@ -410,6 +424,7 @@ mod tests {
             }
         }
         config.function = 4;
-        assert!(decode(&config, &words).iter().all(|row| row["unit"] == "registro"));
+        let raw = decode(&config, &words);
+        assert!(raw.iter().all(|row| row["unit"] == "registro" && row["field"].as_str().unwrap().starts_with("FC3 ")), "{raw:?}");
     }
 }

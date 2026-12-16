@@ -2,19 +2,25 @@
 //! runtime with a Modbus map bundle from the releases of the public GitHub
 //! repository Modbus-Maps, downloaded without credentials.
 //!
-//! The bundle has the format distributed to the dataloggers (`export_modbus_bundle`):
-//! `manifest.json` `{schema_version, version, sha256, size, map_count}` and
-//! `catalog.json` `{schema_version, maps:[{name, directory, family, firm, model,
-//! description, modbus, status}]}`.  Maps are merged with the embedded drivers as
-//! the NoWireOS runtimes do: a remote map replaces the `modbus` keys of the
-//! embedded driver with the same name, remote-only maps are added, embedded Modbus
-//! maps missing from the bundle are dropped unless a saved profile uses them.
-//! Proprietary protocols always come from the embedded catalog.
+//! A release carries two bundles of the same maps, each with its manifest
+//! `{schema_version, version, sha256, size, map_count}`: format 2
+//! (`manifest-v2.json`, `catalog-v2.json`: `reads`, `decoder`, `writes` and the
+//! common field `vocabulary`) and format 1 (`manifest.json`, `catalog.json`: one
+//! read in `modbus`).  Format 2 is preferred, format 1 is the fallback.  Both are
+//! turned by [`normalize`] into one internal form, also used for the embedded
+//! drivers: `modbus.reads` lists every read (one per function) and `modbus.function`,
+//! `modbus.registers`, `modbus.extent` repeat the first one for the form.  Writes are
+//! validated and dropped: the Toolkit only reads.
 //!
-//! One map, one definition: former names of a map are its `aliases`.  The bundle
-//! still carries a compatibility entry per alias (`alias_of`, an identical copy for
-//! consumers that do not resolve aliases); they are verified and folded into the
-//! canonical map, and every lookup by name goes through [`find`].
+//! Maps are merged with the embedded drivers as the NoWireOS runtimes do: a remote
+//! map replaces the `modbus` section of the embedded driver with the same name,
+//! remote-only maps are added, embedded Modbus maps missing from the bundle are
+//! dropped unless a saved profile uses them.  Proprietary protocols always come from
+//! the embedded catalog.
+//!
+//! One map, one definition: former names of a map are its `aliases`.  Compatibility
+//! entries of an alias (`alias_of`, an identical copy) are verified and folded into
+//! the canonical map, and every lookup by name goes through [`find`].
 use crate::VERSION;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -26,7 +32,7 @@ use std::{
     time::Duration,
 };
 
-/// Public repository of the Modbus maps (releases with manifest.json and catalog.json).
+/// Public repository of the Modbus maps.
 pub const REPOSITORY_NAME: &str = "somotechsrl/Modbus-Maps";
 const REPOSITORY: &str = "https://api.github.com/repos/somotechsrl/Modbus-Maps";
 const MAX_BUNDLE: u64 = 8 << 20;
@@ -35,6 +41,8 @@ pub struct Catalog {
     pub drivers: Vec<Value>,
     /// Origin of the Modbus maps: `{source, version, tag, imported_at, maps}`.
     pub info: Value,
+    /// Common field names: `{name, pattern, unit, texts:{<language>:{class, description}}}`.
+    pub vocabulary: Vec<Value>,
 }
 
 static EMBEDDED: LazyLock<Vec<Value>> = LazyLock::new(|| {
@@ -45,7 +53,7 @@ static EMBEDDED: LazyLock<Vec<Value>> = LazyLock::new(|| {
     std::iter::once(generic).chain(source["drivers"].as_array().unwrap().iter().filter(|item| {
         (modbus_map(item) && !extension(item))
             || matches!(item["legacy"]["protocol"].as_str(), Some("aurora" | "refusol" | "smanet" | "smadata"))
-    }).cloned()).collect()
+    }).map(|item| if modbus_map(item) { with_reads(item.clone()) } else { item.clone() })).collect()
 });
 
 static ACTIVE: LazyLock<RwLock<Arc<Catalog>>> = LazyLock::new(|| RwLock::new(Arc::new(embedded())));
@@ -57,12 +65,53 @@ fn modbus_map(item: &Value) -> bool {
 
 /// A map that needs engine code (a decoder layout) rather than data only.
 pub fn extension(item: &Value) -> bool {
-    !item["modbus"]["decoder"]["layout"].is_null()
+    !item["modbus"]["decoder"]["layout"].is_null() || !item["decoder"]["layout"].is_null()
+}
+
+/// Internal form of a single-read map (format 1, embedded): `modbus.reads` added.
+fn with_reads(mut item: Value) -> Value {
+    let modbus = &item["modbus"];
+    let mut read = json!({"function":modbus["function"],"registers":modbus["registers"],"extent":modbus["extent"]});
+    read.as_object_mut().unwrap().retain(|_, value| !value.is_null());
+    item["modbus"]["reads"] = json!([read]);
+    item
+}
+
+/// Internal form of a map: from format 2 (`reads`, `decoder`, `writes` at the top
+/// level) or format 1 (`modbus`).  Returns the map and its number of writes, dropped.
+pub fn normalize(map: &Value, schema: u64, name: &str) -> Result<(Value, usize)> {
+    if schema == 1 {
+        known(&map["modbus"], &["function", "registers", "source", "extent", "decoder"], name)?;
+        return Ok((with_reads(map.clone()), 0));
+    }
+    known(map, &["name", "directory", "family", "firm", "model", "description", "status", "check", "aliases",
+        "source", "reads", "decoder", "writes"], name)?;
+    let reads = map["reads"].as_array().filter(|reads| !reads.is_empty() && reads.len() <= 4)
+        .with_context(|| format!("Mappa {name}: letture non valide"))?;
+    for read in reads {
+        known(read, &["function", "registers", "extent"], name)?;
+    }
+    let writes = match &map["writes"] {
+        Value::Null => 0,
+        Value::Array(writes) if writes.iter().all(Value::is_object) => writes.len(),
+        _ => bail!("Mappa {name}: scritture non valide"),
+    };
+    let mut entry = map.clone();
+    let object = entry.as_object_mut().unwrap();
+    for key in ["reads", "decoder", "source", "writes"] {
+        object.remove(key);
+    }
+    let first = &reads[0];
+    let mut modbus = json!({"function":first["function"],"registers":first["registers"],"extent":first["extent"],
+        "source":map["source"],"decoder":map["decoder"],"reads":reads});
+    modbus.as_object_mut().unwrap().retain(|_, value| !value.is_null());
+    entry["modbus"] = modbus;
+    Ok((entry, writes))
 }
 
 pub fn embedded() -> Catalog {
     let maps = EMBEDDED.iter().filter(|item| modbus_map(item)).count();
-    Catalog { drivers: EMBEDDED.clone(),
+    Catalog { drivers: EMBEDDED.clone(), vocabulary: Vec::new(),
         info: json!({"source":"embedded","version":VERSION,"tag":null,"imported_at":null,"maps":maps}) }
 }
 
@@ -93,8 +142,8 @@ pub fn install_entry(entry: Value) {
     install(catalog);
 }
 
-/// Embedded drivers with the remote maps applied (see the module documentation).
-pub fn merge(remote: &[Value], configured: &[String], info: Value) -> Catalog {
+/// Embedded drivers with the remote maps (internal form) applied, see the module documentation.
+pub fn merge(remote: &[Value], configured: &[String], info: Value, vocabulary: Vec<Value>) -> Catalog {
     let mut drivers = Vec::new();
     for item in EMBEDDED.iter() {
         if !modbus_map(item) {
@@ -109,9 +158,7 @@ pub fn merge(remote: &[Value], configured: &[String], info: Value) -> Catalog {
                     entry[key] = map[key].clone();
                 }
             }
-            for (key, value) in map["modbus"].as_object().into_iter().flatten() {
-                entry["modbus"][key] = value.clone();
-            }
+            entry["modbus"] = map["modbus"].clone();
             drivers.push(entry);
         } else if find(remote, name).is_some() {
             // A former name of a remote map: resolved to it, not kept as a duplicate.
@@ -128,18 +175,25 @@ pub fn merge(remote: &[Value], configured: &[String], info: Value) -> Catalog {
         entry.as_object_mut().unwrap().retain(|_, value| !value.is_null());
         drivers.push(entry);
     }
-    Catalog { drivers, info }
+    Catalog { drivers, info, vocabulary }
 }
 
-/// The Modbus maps of a catalog in bundle form, for comparisons.
+/// The Modbus maps of a catalog in internal form, for comparisons.
 pub fn maps(catalog: &Catalog) -> Vec<Value> {
     catalog.drivers.iter().filter(|item| modbus_map(item) && item["name"] != "modbus-generic").cloned().collect()
 }
 
-/// Register expressions are equal when they read the same windows.
+/// Register expressions are equal when they read the same windows; so are lists of reads.
 fn same(key: &str, left: &Value, right: &Value) -> bool {
     let windows = |value: &Value| value.as_str().and_then(|text| fieldbus_core::blocks(text, true).ok());
+    let same_reads = |left: &Value, right: &Value| match (left.as_array(), right.as_array()) {
+        (Some(left), Some(right)) => left.len() == right.len() && left.iter().zip(right).all(|(left, right)|
+            left["function"] == right["function"] && left["extent"] == right["extent"]
+                && same("registers", &left["registers"], &right["registers"])),
+        _ => false,
+    };
     left == right || (key == "registers" && windows(left).is_some() && windows(left) == windows(right))
+        || (key == "reads" && same_reads(left, right))
 }
 
 /// Differences between the active maps and a bundle: one row per changed map; an
@@ -151,7 +205,8 @@ pub fn compare(active: &[Value], remote: &[Value]) -> Vec<Value> {
         match active.iter().find(|item| item["name"] == map["name"]) {
             None => changes.push(label(map, "added")),
             Some(item) if ["firm", "model", "description", "check", "aliases"].iter().any(|key| !map[key].is_null() && item[key] != map[key])
-                || map["modbus"].as_object().into_iter().flatten().any(|(key, value)| !same(key, &item["modbus"][key], value)) =>
+                || map["modbus"].as_object().into_iter().flatten().any(|(key, value)| !same(key, &item["modbus"][key], value))
+                || item["modbus"].as_object().into_iter().flatten().any(|(key, _)| map["modbus"][key].is_null()) =>
                 changes.push(label(map, "changed")),
             Some(_) => (),
         }
@@ -166,15 +221,23 @@ pub fn compare(active: &[Value], remote: &[Value]) -> Vec<Value> {
     changes
 }
 
-/// A downloaded and verified bundle.
-pub struct Bundle {
+/// A verified bundle: maps in internal form, extensions left out, writes counted and dropped.
+#[derive(Debug)]
+pub struct Verified {
     pub version: String,
     pub sha256: String,
+    pub maps: Vec<Value>,
+    pub extensions: Vec<String>,
+    pub vocabulary: Vec<Value>,
+    pub writes: usize,
+}
+
+/// A downloaded and verified bundle.
+pub struct Bundle {
+    pub verified: Verified,
     pub tag: String,
     pub url: String,
     pub published_at: String,
-    pub maps: Vec<Value>,
-    pub extensions: Vec<String>,
 }
 
 /// Keys the database stores: anything else would be lost, so it is refused.
@@ -210,19 +273,97 @@ fn same_definition(entry: &Value, map: &Value) -> bool {
 
 const ALIAS_OF: &str = "alias_of";
 
+/// Check a map in internal form against the engine.
+fn check_map(map: &Value, name: &str) -> Result<()> {
+    for key in ["firm", "model"] {
+        ensure!(text(&map[key], 120).is_some_and(|value| !value.is_empty()), "Mappa {name}: {key} non valido");
+    }
+    for key in ["directory", "family", "description", "status"] {
+        ensure!(map[key].is_null() || text(&map[key], 500).is_some(), "Mappa {name}: {key} non valido");
+    }
+    let modbus = &map["modbus"];
+    ensure!(modbus["source"].is_null() || text(&modbus["source"], 500).is_some(), "Mappa {name}: source non valido");
+    let reads = modbus["reads"].as_array().with_context(|| format!("Mappa {name}: letture non valide"))?;
+    let mut functions = Vec::new();
+    for read in reads {
+        let function = read["function"].as_u64().filter(|function| (1..=4).contains(function))
+            .with_context(|| format!("Mappa {name}: funzione non di lettura"))?;
+        ensure!(!functions.contains(&function), "Mappa {name}: letture non valide");
+        functions.push(function);
+        fieldbus_core::blocks(read["registers"].as_str().unwrap_or_default(), true).with_context(|| format!("Mappa {name}"))?;
+        ensure!(read["extent"].is_null() || read["extent"] == "auto", "Mappa {name}: estensione area non supportata");
+    }
+    let decoder = &modbus["decoder"];
+    if decoder.is_null() {
+        return Ok(());
+    }
+    known(decoder, &["kind", "class_name", "model", "rated_power_w", "fields"], name)?;
+    for key in ["kind", "class_name", "model"] {
+        ensure!(decoder[key].is_null() || text(&decoder[key], 120).is_some(), "Mappa {name}: decoder non valido");
+    }
+    ensure!(decoder["rated_power_w"].is_null() || decoder["rated_power_w"].is_number(), "Mappa {name}: decoder non valido");
+    for field in decoder["fields"].as_array().into_iter().flatten() {
+        known(field, &["name", "function", "regs", "output", "type", "factor", "unit"], name)?;
+        ensure!(field["output"].is_null() || text(&field["output"], 120).is_some(), "Mappa {name}: campo decoder non valido");
+        // With more reads every field names the function of its read.
+        let function = field["function"].as_u64().or_else(|| (functions.len() == 1).then_some(functions[0]));
+        ensure!(function.is_some_and(|function| functions.contains(&function)), "Mappa {name}: campo decoder non valido");
+        ensure!(text(&field["name"], 120).is_some() && text(&field["type"], 32).is_some()
+            && field["factor"].is_number() && (field["unit"].is_null() || text(&field["unit"], 32).is_some())
+            && field["regs"].as_array().is_some_and(|regs| !regs.is_empty() && regs.len() <= 64
+                && regs.iter().all(|address| address.as_u64().is_some_and(|address| address <= 65535))),
+            "Mappa {name}: campo decoder non valido");
+    }
+    Ok(())
+}
+
+/// The field vocabulary of a format 2 bundle, with the texts of an aligned translation.
+fn vocabulary(source: &Value, translation: Option<&Value>) -> Result<Vec<Value>> {
+    let terms = |vocabulary: &Value| -> Option<Vec<(Value, bool)>> {
+        let list = |key: &str, pattern: bool| vocabulary[key].as_array().map(|items| items.iter().map(|item| (item.clone(), pattern)).collect::<Vec<_>>());
+        Some([list("fields", false)?, list("patterns", true)?].concat())
+    };
+    fn language(vocabulary: &Value) -> Option<&str> {
+        text(&vocabulary["language"], 8).filter(|code| code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_lowercase()))
+    }
+    let base = terms(source).context("Vocabolario dei campi non valido")?;
+    let code = language(source).context("Vocabolario dei campi non valido")?;
+    // A translation is used only if it lists the same names and units in the same order.
+    let translated = translation.and_then(|other| Some((language(other)?, terms(other)?)))
+        .filter(|(other, items)| *other != code && items.len() == base.len()
+            && items.iter().zip(&base).all(|((item, _), (term, _))| item["name"] == term["name"] && item["unit"] == term["unit"]));
+    let mut result = Vec::new();
+    for (index, (term, pattern)) in base.iter().enumerate() {
+        let valid = |item: &Value| item.as_object().is_some_and(|object| object.keys().all(|key| ["name", "unit", "class", "description"].contains(&key.as_str())))
+            && text(&item["class"], 120).is_some() && text(&item["description"], 500).is_some();
+        ensure!(valid(term) && text(&term["name"], 120).is_some_and(|name| !name.is_empty())
+            && (term["unit"].is_null() || text(&term["unit"], 32).is_some()), "Vocabolario dei campi non valido");
+        let mut texts = json!({code: {"class":term["class"],"description":term["description"]}});
+        if let Some((other, items)) = &translated {
+            let item = &items[index].0;
+            if valid(item) {
+                texts[*other] = json!({"class":item["class"],"description":item["description"]});
+            }
+        }
+        result.push(json!({"name":term["name"],"pattern":pattern,"unit":term["unit"],"texts":texts}));
+    }
+    Ok(result)
+}
+
 /// Check a bundle against its manifest and the engine; extensions are left out.
-pub fn verify(manifest: &Value, data: &[u8]) -> Result<(String, String, Vec<Value>, Vec<String>)> {
-    ensure!(manifest["schema_version"] == 1, "Versione del manifest non supportata");
+/// `translation` is the optional second language of the format 2 vocabulary.
+pub fn verify(manifest: &Value, data: &[u8], translation: Option<&[u8]>) -> Result<Verified> {
+    let schema = manifest["schema_version"].as_u64().filter(|schema| matches!(schema, 1 | 2)).context("Versione del manifest non supportata")?;
     let sha256 = hex::encode(Sha256::digest(data));
     ensure!(manifest["size"].as_u64() == Some(data.len() as u64), "Dimensione del pacchetto mappe diversa dal manifest");
     ensure!(manifest["sha256"].as_str() == Some(&sha256), "SHA-256 del pacchetto mappe diverso dal manifest");
     let version = text(&manifest["version"], 64).context("Versione del pacchetto mappe non valida")?;
     ensure!(sha256.starts_with(version) && version.len() >= 12, "Versione del pacchetto mappe non corrispondente allo SHA-256");
     let bundle: Value = serde_json::from_slice(data).context("Pacchetto mappe non leggibile")?;
-    ensure!(bundle["schema_version"] == 1, "Versione del pacchetto mappe non supportata");
+    ensure!(bundle["schema_version"].as_u64() == Some(schema), "Versione del pacchetto mappe non supportata");
     let all = bundle["maps"].as_array().context("Pacchetto mappe senza mappe")?;
     ensure!(manifest["map_count"].as_u64() == Some(all.len() as u64), "Numero di mappe diverso dal manifest");
-    let (mut maps, mut extensions, mut compatibility, mut names) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut maps, mut extensions, mut compatibility, mut names, mut writes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), 0);
     for map in all {
         let name = map_name(&map["name"]).context("Nome mappa non valido")?;
         ensure!(!names.contains(&name), "Mappa duplicata: {name}");
@@ -243,53 +384,24 @@ pub fn verify(manifest: &Value, data: &[u8]) -> Result<(String, String, Vec<Valu
             extensions.push(map);
             continue;
         }
-        for key in ["firm", "model"] {
-            ensure!(text(&map[key], 120).is_some_and(|value| !value.is_empty()), "Mappa {name}: {key} non valido");
-        }
-        let modbus = &map["modbus"];
-        known(modbus, &["function", "registers", "source", "extent", "decoder"], name)?;
-        if !modbus["decoder"].is_null() {
-            known(&modbus["decoder"], &["kind", "class_name", "model", "rated_power_w", "fields"], name)?;
-            for key in ["kind", "class_name", "model"] {
-                ensure!(modbus["decoder"][key].is_null() || text(&modbus["decoder"][key], 120).is_some(), "Mappa {name}: decoder non valido");
-            }
-            ensure!(modbus["decoder"]["rated_power_w"].is_null() || modbus["decoder"]["rated_power_w"].is_number(), "Mappa {name}: decoder non valido");
-        }
-        for key in ["directory", "family", "description", "status"] {
-            ensure!(map[key].is_null() || text(&map[key], 500).is_some(), "Mappa {name}: {key} non valido");
-        }
-        ensure!(modbus["source"].is_null() || text(&modbus["source"], 500).is_some(), "Mappa {name}: source non valido");
-        ensure!(modbus["function"].as_u64().is_some_and(|function| (1..=4).contains(&function)), "Mappa {name}: funzione non di lettura");
-        fieldbus_core::blocks(modbus["registers"].as_str().unwrap_or_default(), true)
-            .with_context(|| format!("Mappa {name}"))?;
-        ensure!(modbus["extent"].is_null() || modbus["extent"] == "auto", "Mappa {name}: estensione area non supportata");
-        if let Some(fields) = modbus["decoder"].get("fields") {
-            for field in fields.as_array().context("Campi decoder non validi")? {
-                known(field, &["name", "regs", "output", "type", "factor", "unit"], name)?;
-                ensure!(field["output"].is_null() || text(&field["output"], 120).is_some(), "Mappa {name}: campo decoder non valido");
-                ensure!(text(&field["name"], 120).is_some() && text(&field["type"], 32).is_some()
-                    && field["factor"].is_number() && (field["unit"].is_null() || text(&field["unit"], 32).is_some())
-                    && field["regs"].as_array().is_some_and(|regs| !regs.is_empty() && regs.len() <= 64
-                        && regs.iter().all(|address| address.as_u64().is_some_and(|address| address <= 65535))),
-                    "Mappa {name}: campo decoder non valido");
-            }
-        }
-        maps.push(map.clone());
+        let (entry, dropped) = normalize(map, schema, name)?;
+        check_map(&entry, name)?;
+        writes += dropped;
+        maps.push(entry);
     }
     // Aliases: unique names, never the name of a map; each compatibility entry is an
     // identical copy of the map that declares it, and is folded into that map.
-    let canonical: Vec<&Value> = maps.iter().chain(extensions.iter().copied()).collect();
     let mut owners: Vec<&str> = Vec::new();
-    for map in &canonical {
+    for map in all.iter().filter(|map| map[ALIAS_OF].is_null()) {
         for alias in aliases(map) {
-            ensure!(!canonical.iter().any(|item| item["name"] == alias) && !owners.contains(&alias),
+            ensure!(!all.iter().any(|item| item["name"] == alias && item[ALIAS_OF].is_null()) && !owners.contains(&alias),
                 "Alias {alias} già usato da un'altra mappa");
             owners.push(alias);
         }
     }
     for entry in compatibility {
         let name = entry["name"].as_str().unwrap_or_default();
-        let map = map_name(&entry[ALIAS_OF]).and_then(|target| canonical.iter().find(|map| map["name"] == target))
+        let map = map_name(&entry[ALIAS_OF]).and_then(|target| all.iter().find(|map| map["name"] == target && map[ALIAS_OF].is_null()))
             .filter(|map| aliases(map).any(|alias| alias == name))
             .with_context(|| format!("Alias {name}: mappa canonica non valida"))?;
         ensure!(same_definition(entry, map), "Alias {name}: definizione diversa da {target}",
@@ -305,7 +417,13 @@ pub fn verify(manifest: &Value, data: &[u8]) -> Result<(String, String, Vec<Valu
         let target = text(&map["check"], 64).and_then(|check| maps.iter().find(|item| item["name"] == check && item["name"] != map["name"]));
         ensure!(target.is_some_and(|target| target["check"].is_null()), "Mappa {name}: mappa di check rapido non valida");
     }
-    Ok((version.to_string(), sha256, maps, extensions))
+    let vocabulary = if schema == 2 {
+        let translation = translation.and_then(|data| serde_json::from_slice::<Value>(data).ok());
+        vocabulary(&bundle["vocabulary"], translation.as_ref())?
+    } else {
+        Vec::new()
+    };
+    Ok(Verified { version: version.to_string(), sha256, maps, extensions, vocabulary, writes })
 }
 
 /// API address of the Modbus-Maps repository (overridable for tests).
@@ -352,10 +470,16 @@ pub fn fetch() -> Result<Bundle> {
         ensure!((data.len() as u64) <= MAX_BUNDLE, "{name} troppo grande");
         Ok(data)
     };
-    let manifest: Value = serde_json::from_slice(&asset("manifest.json")?).context("Manifest non leggibile")?;
-    let (version, sha256, maps, extensions) = verify(&manifest, &asset("catalog.json")?)?;
-    Ok(Bundle { version, sha256, maps, extensions,
-        tag: release_text(&release, "tag_name").into(), url: release_text(&release, "html_url").into(),
+    let present = |name: &str| release["assets"].as_array().into_iter().flatten().any(|asset| asset["name"] == name);
+    // Format 2 when published, with the optional English vocabulary; otherwise format 1.
+    let (manifest, catalog, translation) = if present("manifest-v2.json") && present("catalog-v2.json") {
+        ("manifest-v2.json", "catalog-v2.json", present("fields_en.json").then(|| asset("fields_en.json")).transpose()?)
+    } else {
+        ("manifest.json", "catalog.json", None)
+    };
+    let manifest: Value = serde_json::from_slice(&asset(manifest)?).context("Manifest non leggibile")?;
+    let verified = verify(&manifest, &asset(catalog)?, translation.as_deref())?;
+    Ok(Bundle { verified, tag: release_text(&release, "tag_name").into(), url: release_text(&release, "html_url").into(),
         published_at: text(&release["published_at"], 40).unwrap_or_default().into() })
 }
 
@@ -375,27 +499,90 @@ pub mod tests {
             "decoder":{"kind":"meter","fields":[{"name":"v","regs":[4096,4097],"output":"Uac","type":"ulong","factor":0.001,"unit":"V"}]}}})
     }
 
+    /// A format 2 bundle: one map with two reads, a write and a two-term vocabulary,
+    /// with the aligned English set.
+    pub fn bundle_v2() -> (Value, Vec<u8>, Vec<u8>) {
+        let vocabulary = |language: &str, power: &str, coil: &str| json!({"schema_version":1,"language":language,"description":"v","rules":[],
+            "fields":[{"name":"power_active","unit":"W","class":"P","description":power}],
+            "patterns":[{"name":"digital_output_{n}","unit":null,"class":"D","description":coil}],"writes":[],"write_patterns":[]});
+        let map = json!({"name":"acme-m1","directory":"acme/m1","family":"acme","firm":"Acme","model":"M1","description":"Prova","status":"active",
+            "source":"Acme M1","reads":[{"function":3,"registers":"100:2"},{"function":1,"registers":"0:4"}],
+            "decoder":{"kind":"meter","model":"M1","fields":[
+                {"name":"power_active","function":3,"regs":[100,101],"type":"ulong","factor":1,"unit":"W"},
+                {"name":"digital_output_1","function":1,"regs":[0],"type":"bool","factor":1,"unit":null}]},
+            "writes":[{"name":"reset_energy","function":6,"regs":[200],"type":"unsigned","factor":1,"unit":null,"description":"Azzera"}]});
+        let data = serde_json::to_vec(&json!({"schema_version":2,"vocabulary":vocabulary("it","Potenza attiva","Uscita digitale n"),"maps":[map]})).unwrap();
+        let sha256 = hex::encode(Sha256::digest(&data));
+        let manifest = json!({"schema_version":2,"version":&sha256[..16],"sha256":sha256,"size":data.len(),"map_count":1,"bundle":"catalog-v2.json"});
+        (manifest, data, serde_json::to_vec(&vocabulary("en", "Active power", "Digital output n")).unwrap())
+    }
+
+    #[test]
+    fn format_two_maps_keep_every_read_and_drop_writes() {
+        let (manifest, data, english) = bundle_v2();
+        let verified = verify(&manifest, &data, Some(&english)).unwrap();
+        let map = &verified.maps[0];
+        assert_eq!((map["modbus"]["function"].as_u64(), map["modbus"]["registers"].as_str()), (Some(3), Some("100:2")));
+        assert_eq!(map["modbus"]["reads"], json!([{"function":3,"registers":"100:2"},{"function":1,"registers":"0:4"}]));
+        assert!(map.get("writes").is_none() && map["modbus"].get("writes").is_none(), "the Toolkit only reads");
+        assert_eq!(verified.writes, 1);
+        assert_eq!(verified.vocabulary[1], json!({"name":"digital_output_{n}","pattern":true,"unit":null,
+            "texts":{"it":{"class":"D","description":"Uscita digitale n"},"en":{"class":"D","description":"Digital output n"}}}));
+        // A translation that is not aligned is left out; the bundle stays valid.
+        let mut other: Value = serde_json::from_slice(&english).unwrap();
+        other["fields"][0]["unit"] = json!("kW");
+        let verified = verify(&manifest, &data, Some(&serde_json::to_vec(&other).unwrap())).unwrap();
+        assert!(verified.vocabulary.iter().all(|term| term["texts"].get("en").is_none()));
+        // Embedded and remote maps compare in the same internal form.
+        let catalog = merge(&verified.maps, &[], json!({}), verified.vocabulary.clone());
+        assert!(compare(&maps(&catalog), &verified.maps).is_empty());
+        let bundle: Value = serde_json::from_slice(&data).unwrap();
+        let mutate = |change: &dyn Fn(&mut Value)| {
+            let mut bundle = bundle.clone();
+            change(&mut bundle["maps"][0]);
+            let data = serde_json::to_vec(&bundle).unwrap();
+            let sha256 = hex::encode(Sha256::digest(&data));
+            verify(&json!({"schema_version":2,"version":&sha256[..16],"sha256":sha256,"size":data.len(),"map_count":1}), &data, None)
+        };
+        assert!(mutate(&|_| ()).is_ok());
+        for (label, change) in [
+            ("field without function", &(|map: &mut Value| { map["decoder"]["fields"][0].as_object_mut().unwrap().remove("function"); }) as &dyn Fn(&mut Value)),
+            ("field on a function not read", &|map: &mut Value| map["decoder"]["fields"][0]["function"] = json!(4)),
+            ("two reads with one function", &|map: &mut Value| map["reads"][1]["function"] = json!(3)),
+            ("write function in reads", &|map: &mut Value| map["reads"][1]["function"] = json!(6)),
+            ("no reads", &|map: &mut Value| map["reads"] = json!([])),
+            ("unknown key", &|map: &mut Value| map["word_order"] = json!("big")),
+            ("unknown read key", &|map: &mut Value| map["reads"][0]["count"] = json!(2)),
+            ("writes not a list", &|map: &mut Value| map["writes"] = json!({})),
+            ("format one section", &|map: &mut Value| map["modbus"] = json!({})),
+        ] {
+            assert!(mutate(change).is_err(), "{label}");
+        }
+    }
+
     #[test]
     fn bundles_are_checked_against_manifest_and_engine() {
         let (manifest, data) = bundle(vec![map("contrel-new", "4096:2"), map("contrel-emm", "4096:78")]);
-        let (version, _, maps, extensions) = verify(&manifest, &data).unwrap();
+        let verified = verify(&manifest, &data, None).unwrap();
+        let (version, _, maps, extensions) = (verified.version, verified.sha256, verified.maps, verified.extensions);
         assert_eq!((version.len(), maps.len(), extensions.len()), (16, 2, 0));
         let mut wrong = manifest.clone();
         wrong["sha256"] = json!("0".repeat(64));
-        assert!(verify(&wrong, &data).is_err());
+        assert!(verify(&wrong, &data, None).is_err());
         let mut unknown = map("x", "1");
         unknown["modbus"]["word_order"] = json!("big");
         for bad in [map("Bad Name", "1"), map("x", "0:0"), unknown,
             json!({"name":"x","firm":"F","model":"M","modbus":{"function":6,"registers":"1"}})] {
             let (manifest, data) = bundle(vec![bad.clone()]);
-            assert!(verify(&manifest, &data).is_err(), "{bad}");
+            assert!(verify(&manifest, &data, None).is_err(), "{bad}");
         }
         let (manifest, data) = bundle(vec![map("a", "1"), map("a", "2")]);
-        assert!(verify(&manifest, &data).unwrap_err().to_string().contains("duplicata"));
+        assert!(verify(&manifest, &data, None).unwrap_err().to_string().contains("duplicata"));
         let mut layout = map("higeco-gwc", "0:2000");
         layout["modbus"]["decoder"] = json!({"layout":{"type":"higeco-gwc"}});
         let (manifest, data) = bundle(vec![layout, map("b", "1")]);
-        let (_, _, maps, extensions) = verify(&manifest, &data).unwrap();
+        let verified = verify(&manifest, &data, None).unwrap();
+        let (_, _, maps, extensions) = (verified.version, verified.sha256, verified.maps, verified.extensions);
         assert_eq!((maps.len(), extensions), (1, vec!["higeco-gwc".to_string()]));
     }
 
@@ -403,8 +590,9 @@ pub mod tests {
     fn quick_check_links_stay_inside_the_bundle() {
         let linked = |check: &str| { let mut full = map("contrel-emm", "4096:2"); full["check"] = json!(check); full };
         let (manifest, data) = bundle(vec![linked("contrel-emm-check"), map("contrel-emm-check", "4096:2")]);
-        let (_, _, maps, _) = verify(&manifest, &data).unwrap();
-        let catalog = merge(&maps, &[], json!({}));
+        let verified = verify(&manifest, &data, None).unwrap();
+        let (_, _, maps, _) = (verified.version, verified.sha256, verified.maps, verified.extensions);
+        let catalog = merge(&maps, &[], json!({}), Vec::new());
         let emm = catalog.drivers.iter().find(|item| item["name"] == "contrel-emm").unwrap();
         assert_eq!(emm["check"], "contrel-emm-check");
         let mut chained = map("contrel-emm-check", "4096:2");
@@ -412,7 +600,7 @@ pub mod tests {
         for maps in [vec![linked("missing")], vec![linked("contrel-emm")], vec![linked("contrel-emm-check"), chained],
                      vec![linked("Bad Name"), map("contrel-emm-check", "4096:2")]] {
             let (manifest, data) = bundle(maps.clone());
-            assert!(verify(&manifest, &data).is_err(), "{maps:?}");
+            assert!(verify(&manifest, &data, None).is_err(), "{maps:?}");
         }
     }
 
@@ -430,10 +618,11 @@ pub mod tests {
             entry
         };
         let (manifest, data) = bundle(vec![compatibility("contrel-ema"), canonical.clone(), compatibility("eteco-ema")]);
-        let (_, _, remote, _) = verify(&manifest, &data).unwrap();
-        assert_eq!(remote, [canonical.clone()], "one map, one definition");
+        let verified = verify(&manifest, &data, None).unwrap();
+        let (_, _, remote, _) = (verified.version, verified.sha256, verified.maps, verified.extensions);
+        assert_eq!(remote, [with_reads(canonical.clone())], "one map, one definition");
         // Embedded maps that became aliases are neither duplicated nor orphaned, even if configured.
-        let catalog = merge(&remote, &["contrel-ema".into()], json!({}));
+        let catalog = merge(&remote, &["contrel-ema".into()], json!({}), Vec::new());
         assert!(!catalog.drivers.iter().any(|item| item["name"] == "contrel-ema" || item["name"] == "eteco-ema"));
         for name in ["contrel-ema-n", "contrel-ema", "eteco-ema"] {
             assert_eq!(find(&catalog.drivers, name).unwrap()["name"], "contrel-ema-n", "{name}");
@@ -457,7 +646,7 @@ pub mod tests {
                      vec![canonical.clone(), unknown], vec![repeated], vec![own], vec![canonical.clone(), shared],
                      vec![canonical.clone(), map("eteco-ema", "1")]] {
             let (manifest, data) = bundle(maps.clone());
-            assert!(verify(&manifest, &data).is_err(), "{maps:?}");
+            assert!(verify(&manifest, &data, None).is_err(), "{maps:?}");
         }
     }
 
@@ -465,7 +654,7 @@ pub mod tests {
     fn remote_maps_are_merged_as_on_the_dataloggers() {
         let embedded_maps = maps(&embedded()).len();
         let remote = vec![map("contrel-emm", "4096:78"), map("contrel-new", "100:2")];
-        let catalog = merge(&remote, &["contrel-ctt4".into()], json!({}));
+        let catalog = merge(&remote, &["contrel-ctt4".into()], json!({}), Vec::new());
         let emm = catalog.drivers.iter().find(|item| item["name"] == "contrel-emm").unwrap();
         assert_eq!(emm["modbus"]["registers"], "4096:78");
         assert_eq!(emm["protocol"], "Modbus");

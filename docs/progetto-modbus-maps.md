@@ -106,7 +106,7 @@ diretto a GitHub (certificati ESP32, reti chiuse).
 | NoWireOS-U Teltonika | Console e runtime leggono il catalogo fuso (ipk + `current.json`); le righe salvate conservano il nome del driver e risolvono i registri alla lettura, non una copia in UCI |
 | NoWireOS-U ESP32 | URL e token configurabili; verifica della dimensione; rotazione atomica; i layout restano compilati e sono dichiarati come capacità |
 | IOTGate | Import automatico di ogni nuova versione nelle tabelle tipizzate `Maps_Modbus`/`Maps_Modbus_Regs` (con `word_registers` come colonna o tabella collegata, non JSON); migrazioni versionate dello schema; i decoder smettono di arrivare dall'immagine |
-| Fieldbus-Toolkit | **Realizzato** (16 dicembre 2026, non ancora rilasciato): pulsante «Aggiorna DB Modbus» in Configurazione con stato, confronto installata/GitHub (nuove, modificate, rimosse, alias) e importazione su azione esplicita, senza credenziali; catalogo incorporato come ripiego e ritorno con un clic; mappe in tabelle SQLite tipizzate (driver, blocchi, campi decoder) aggiornate a ogni import, senza JSON nel database; versione del catalogo visibile in interfaccia |
+| Fieldbus-Toolkit | **Realizzato** (16 dicembre 2026, non ancora rilasciato): pulsante «Aggiorna DB Modbus» in Configurazione con stato, confronto installata/GitHub (nuove, modificate, rimosse, alias); dalla 0.1.13 formato 2 (letture multiple, vocabolario, scritture ignorate) e importazione su azione esplicita, senza credenziali; catalogo incorporato come ripiego e ritorno con un clic; mappe in tabelle SQLite tipizzate (driver, blocchi, campi decoder) aggiornate a ogni import, senza JSON nel database; versione del catalogo visibile in interfaccia |
 
 ### 5. Flusso di una modifica
 

@@ -27,11 +27,13 @@ impl Store {
         let version: u32 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
             0 => transaction.execute_batch(concat!(include_str!("schema.sql"), include_str!("schema-v2.sql"), include_str!("schema-v3.sql"),
-                include_str!("schema-v4.sql")))?,
-            1 => transaction.execute_batch(concat!(include_str!("schema-v2.sql"), include_str!("schema-v3.sql"), include_str!("schema-v4.sql")))?,
-            2 => transaction.execute_batch(concat!(include_str!("schema-v3.sql"), include_str!("schema-v4.sql")))?,
-            3 => transaction.execute_batch(include_str!("schema-v4.sql"))?,
-            4 => (),
+                include_str!("schema-v4.sql"), include_str!("schema-v5.sql")))?,
+            1 => transaction.execute_batch(concat!(include_str!("schema-v2.sql"), include_str!("schema-v3.sql"), include_str!("schema-v4.sql"),
+                include_str!("schema-v5.sql")))?,
+            2 => transaction.execute_batch(concat!(include_str!("schema-v3.sql"), include_str!("schema-v4.sql"), include_str!("schema-v5.sql")))?,
+            3 => transaction.execute_batch(concat!(include_str!("schema-v4.sql"), include_str!("schema-v5.sql")))?,
+            4 => transaction.execute_batch(include_str!("schema-v5.sql"))?,
+            5 => (),
             _ => bail!("Versione del database profili non supportata: {version}"),
         }
         sync_drivers(&transaction, &catalog::current())?;
@@ -44,10 +46,10 @@ impl Store {
         let mut db = self.connect()?;
         let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let catalog = match active_maps(&transaction)? {
-            Some((info, maps)) => {
+            Some((info, maps, vocabulary)) => {
                 let mut query = transaction.prepare("SELECT DISTINCT d.name FROM profiles p JOIN drivers d ON d.id=p.driver_id")?;
                 let configured = query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
-                catalog::merge(&maps, &configured, info)
+                catalog::merge(&maps, &configured, info, vocabulary)
             }
             None => catalog::embedded(),
         };
@@ -59,25 +61,29 @@ impl Store {
 
     /// Store a verified bundle as the active map catalog (previous imports are replaced).
     pub fn import(&self, bundle: &Bundle) -> Result<()> {
+        let verified = &bundle.verified;
         let mut db = self.connect()?;
         let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute("DELETE FROM map_catalogs", [])?;
         let catalog: i64 = transaction.query_row("INSERT INTO map_catalogs(version,sha256,release_tag,release_url,published_at,imported_at,active)
             VALUES(?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%SZ','now'),1) RETURNING id",
-            params![bundle.version, bundle.sha256, bundle.tag, bundle.url, bundle.published_at], |row| row.get(0))?;
-        for map in &bundle.maps {
-            let text = |value: &Value| value.as_str().map(str::to_owned);
+            params![verified.version, verified.sha256, bundle.tag, bundle.url, bundle.published_at], |row| row.get(0))?;
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        for map in &verified.maps {
             let modbus = &map["modbus"];
-            let id: i64 = transaction.query_row("INSERT INTO catalog_maps(catalog_id,name,directory,family,firm,model,description,status,function,extent,source)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id", params![catalog, text(&map["name"]), text(&map["directory"]), text(&map["family"]),
-                text(&map["firm"]), text(&map["model"]), text(&map["description"]), text(&map["status"]), modbus["function"].as_u64(),
-                text(&modbus["extent"]), text(&modbus["source"])], |row| row.get(0))?;
+            let id: i64 = transaction.query_row("INSERT INTO catalog_maps(catalog_id,name,directory,family,firm,model,description,status,source)
+                VALUES(?,?,?,?,?,?,?,?,?) RETURNING id", params![catalog, text(&map["name"]), text(&map["directory"]), text(&map["family"]),
+                text(&map["firm"]), text(&map["model"]), text(&map["description"]), text(&map["status"]), text(&modbus["source"])], |row| row.get(0))?;
             for (ordinal, alias) in catalog::aliases(map).enumerate() {
                 transaction.execute("INSERT INTO catalog_map_aliases(map_id,ordinal,name) VALUES(?,?,?)", params![id, ordinal, alias])?;
             }
-            for (ordinal, block) in fieldbus_core::blocks(modbus["registers"].as_str().unwrap_or_default(), false)?.into_iter().enumerate() {
-                transaction.execute("INSERT INTO catalog_blocks(map_id,ordinal,address,quantity) VALUES(?,?,?,?)",
-                    params![id, ordinal, block.address, block.count])?;
+            for (ordinal, read) in modbus["reads"].as_array().into_iter().flatten().enumerate() {
+                let read_id: i64 = transaction.query_row("INSERT INTO catalog_reads(map_id,ordinal,function,extent) VALUES(?,?,?,?) RETURNING id",
+                    params![id, ordinal, read["function"].as_u64(), text(&read["extent"])], |row| row.get(0))?;
+                for (ordinal, block) in fieldbus_core::blocks(read["registers"].as_str().unwrap_or_default(), false)?.into_iter().enumerate() {
+                    transaction.execute("INSERT INTO read_blocks(read_id,ordinal,address,quantity) VALUES(?,?,?,?)",
+                        params![read_id, ordinal, block.address, block.count])?;
+                }
             }
             let decoder = &modbus["decoder"];
             if decoder.is_null() {
@@ -87,18 +93,26 @@ impl Store {
                 params![id, text(&decoder["kind"]), text(&decoder["class_name"]), text(&decoder["model"]), decoder["rated_power_w"].as_f64()],
                 |row| row.get(0))?;
             for (ordinal, field) in decoder["fields"].as_array().into_iter().flatten().enumerate() {
-                let field_id: i64 = transaction.query_row("INSERT INTO decoder_fields(decoder_id,ordinal,name,output,type,factor,unit) VALUES(?,?,?,?,?,?,?) RETURNING id",
-                    params![decoder_id, ordinal, text(&field["name"]), text(&field["output"]), text(&field["type"]), field["factor"].as_f64(), text(&field["unit"])],
-                    |row| row.get(0))?;
+                let field_id: i64 = transaction.query_row("INSERT INTO decoder_fields(decoder_id,ordinal,name,output,type,factor,unit,function)
+                    VALUES(?,?,?,?,?,?,?,?) RETURNING id", params![decoder_id, ordinal, text(&field["name"]), text(&field["output"]), text(&field["type"]),
+                    field["factor"].as_f64(), text(&field["unit"]), field["function"].as_u64()], |row| row.get(0))?;
                 for (ordinal, address) in field["regs"].as_array().into_iter().flatten().enumerate() {
                     transaction.execute("INSERT INTO decoder_registers(field_id,ordinal,address) VALUES(?,?,?)", params![field_id, ordinal, address.as_u64()])?;
                 }
             }
         }
         // Quick-check links, resolved inside the same catalog once every map exists.
-        for map in bundle.maps.iter().filter(|map| map["check"].is_string()) {
+        for map in verified.maps.iter().filter(|map| map["check"].is_string()) {
             transaction.execute("UPDATE catalog_maps SET check_map_id=(SELECT id FROM catalog_maps WHERE catalog_id=?1 AND name=?3)
                 WHERE catalog_id=?1 AND name=?2", params![catalog, map["name"].as_str(), map["check"].as_str()])?;
+        }
+        for (ordinal, term) in verified.vocabulary.iter().enumerate() {
+            let term_id: i64 = transaction.query_row("INSERT INTO vocabulary_terms(catalog_id,ordinal,name,pattern,unit) VALUES(?,?,?,?,?) RETURNING id",
+                params![catalog, ordinal, text(&term["name"]), term["pattern"].as_bool(), text(&term["unit"])], |row| row.get(0))?;
+            for (language, texts) in term["texts"].as_object().into_iter().flatten() {
+                transaction.execute("INSERT INTO vocabulary_texts(term_id,language,class,description) VALUES(?,?,?,?)",
+                    params![term_id, language, text(&texts["class"]), text(&texts["description"])])?;
+            }
         }
         transaction.commit()?;
         Ok(())
@@ -232,41 +246,51 @@ fn number(value: Option<f64>) -> Value {
     }
 }
 
-/// The active imported maps in bundle form, with the origin of the catalog.
-fn active_maps(db: &Connection) -> Result<Option<(Value, Vec<Value>)>> {
+/// The active imported maps in internal form, with the origin of the catalog and its vocabulary.
+fn active_maps(db: &Connection) -> Result<Option<(Value, Vec<Value>, Vec<Value>)>> {
     let Some((catalog, info)) = db.query_row("SELECT id,version,sha256,release_tag,release_url,published_at,imported_at FROM map_catalogs WHERE active=1",
         [], |row| Ok((row.get::<_, i64>(0)?, json!({"source":"github","version":row.get::<_, String>(1)?,"sha256":row.get::<_, String>(2)?,
             "tag":row.get::<_, String>(3)?,"url":row.get::<_, String>(4)?,"published_at":row.get::<_, String>(5)?,"imported_at":row.get::<_, String>(6)?})))
     ).optional()? else { return Ok(None) };
     let mut maps = Vec::new();
-    let mut query = db.prepare("SELECT m.id,m.name,m.directory,m.family,m.firm,m.model,m.description,m.status,m.function,m.extent,m.source,
+    let mut query = db.prepare("SELECT m.id,m.name,m.directory,m.family,m.firm,m.model,m.description,m.status,m.source,
         d.id,d.kind,d.class_name,d.model,d.rated_power_w,c.name FROM catalog_maps m LEFT JOIN map_decoders d ON d.map_id=m.id
         LEFT JOIN catalog_maps c ON c.id=m.check_map_id WHERE m.catalog_id=? ORDER BY m.id")?;
-    let mut blocks = db.prepare("SELECT address,quantity FROM catalog_blocks WHERE map_id=? ORDER BY ordinal")?;
+    let mut reads = db.prepare("SELECT id,function,extent FROM catalog_reads WHERE map_id=? ORDER BY ordinal")?;
+    let mut blocks = db.prepare("SELECT address,quantity FROM read_blocks WHERE read_id=? ORDER BY ordinal")?;
     let mut aliases = db.prepare("SELECT name FROM catalog_map_aliases WHERE map_id=? ORDER BY ordinal")?;
-    let mut fields = db.prepare("SELECT f.id,f.name,f.output,f.type,f.factor,f.unit FROM decoder_fields f WHERE f.decoder_id=? ORDER BY f.ordinal")?;
+    let mut fields = db.prepare("SELECT f.id,f.name,f.output,f.type,f.factor,f.unit,f.function FROM decoder_fields f WHERE f.decoder_id=? ORDER BY f.ordinal")?;
     let mut registers = db.prepare("SELECT address FROM decoder_registers WHERE field_id=? ORDER BY ordinal")?;
     let mut rows = query.query([catalog])?;
     while let Some(row) = rows.next()? {
         let text = |index: usize| -> rusqlite::Result<Value> { Ok(row.get::<_, Option<String>>(index)?.map_or(Value::Null, Value::String)) };
         let id: i64 = row.get(0)?;
-        let windows = blocks.query_map([id], |row| Ok(format!("{}:{}", row.get::<_, u16>(0)?, row.get::<_, u16>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut list = Vec::new();
+        let mut read_rows = reads.query([id])?;
+        while let Some(read) = read_rows.next()? {
+            let windows = blocks.query_map([read.get::<_, i64>(0)?], |row| Ok(format!("{}:{}", row.get::<_, u16>(0)?, row.get::<_, u16>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut item = json!({"function":read.get::<_, u8>(1)?,"registers":windows.join(" "),"extent":read.get::<_, Option<String>>(2)?});
+            item.as_object_mut().unwrap().retain(|_, value| !value.is_null());
+            list.push(item);
+        }
+        let first = list.first().cloned().unwrap_or_default();
         let mut map = json!({"name":text(1)?,"directory":text(2)?,"family":text(3)?,"firm":text(4)?,"model":text(5)?,"description":text(6)?,
-            "status":text(7)?,"check":text(16)?,"aliases":aliases.query_map([id], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?,"modbus":{"function":row.get::<_, u8>(8)?,"registers":windows.join(" "),"extent":text(9)?,"source":text(10)?}});
-        if let Some(decoder) = row.get::<_, Option<i64>>(11)? {
+            "status":text(7)?,"check":text(14)?,"aliases":aliases.query_map([id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?,"modbus":{"function":first["function"],"registers":first["registers"],
+                "extent":first["extent"],"source":text(8)?,"reads":list}});
+        if let Some(decoder) = row.get::<_, Option<i64>>(9)? {
             let mut items = Vec::new();
             let mut field_rows = fields.query([decoder])?;
             while let Some(field) = field_rows.next()? {
                 let field_text = |index: usize| -> rusqlite::Result<Value> { Ok(field.get::<_, Option<String>>(index)?.map_or(Value::Null, Value::String)) };
                 let regs = registers.query_map([field.get::<_, i64>(0)?], |row| row.get::<_, u16>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                let mut item = json!({"name":field_text(1)?,"regs":regs,"output":field_text(2)?,"type":field_text(3)?,
-                    "factor":number(field.get(4)?),"unit":field_text(5)?});
+                let mut item = json!({"name":field_text(1)?,"function":field.get::<_, Option<u8>>(6)?,"regs":regs,"output":field_text(2)?,
+                    "type":field_text(3)?,"factor":number(field.get(4)?),"unit":field_text(5)?});
                 item.as_object_mut().unwrap().retain(|key, value| key == "unit" || !value.is_null());
                 items.push(item);
             }
-            let mut decoder = json!({"kind":text(12)?,"class_name":text(13)?,"model":text(14)?,"rated_power_w":number(row.get(15)?),"fields":items});
+            let mut decoder = json!({"kind":text(10)?,"class_name":text(11)?,"model":text(12)?,"rated_power_w":number(row.get(13)?),"fields":items});
             decoder.as_object_mut().unwrap().retain(|_, value| !value.is_null());
             map["modbus"]["decoder"] = decoder;
         }
@@ -277,9 +301,21 @@ fn active_maps(db: &Connection) -> Result<Option<(Value, Vec<Value>)>> {
         map.as_object_mut().unwrap().retain(|_, value| !value.is_null());
         maps.push(map);
     }
+    let mut vocabulary = Vec::new();
+    let mut terms = db.prepare("SELECT id,name,pattern,unit FROM vocabulary_terms WHERE catalog_id=? ORDER BY ordinal")?;
+    let mut texts = db.prepare("SELECT language,class,description FROM vocabulary_texts WHERE term_id=? ORDER BY language")?;
+    let mut term_rows = terms.query([catalog])?;
+    while let Some(term) = term_rows.next()? {
+        let mut languages = serde_json::Map::new();
+        for item in texts.query_map([term.get::<_, i64>(0)?], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))? {
+            let (language, class, description) = item?;
+            languages.insert(language, json!({"class":class,"description":description}));
+        }
+        vocabulary.push(json!({"name":term.get::<_, String>(1)?,"pattern":term.get::<_, bool>(2)?,"unit":term.get::<_, Option<String>>(3)?,"texts":languages}));
+    }
     let mut info = info;
     info["maps"] = json!(maps.len());
-    Ok(Some((info, maps)))
+    Ok(Some((info, maps, vocabulary)))
 }
 
 #[cfg(test)]
@@ -342,7 +378,7 @@ mod tests {
         let id = store.save("Banco", &json!({"driver":"modbus-generic","units":"5"})).unwrap();
         let path = folder.path().join("profiles.sqlite3");
         assert_eq!(Store::open(&path).unwrap().get(id).unwrap()["units"], "5");
-        Connection::open(&path).unwrap().pragma_update(None, "user_version", 5).unwrap();
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", 6).unwrap();
         assert!(Store::open(&path).is_err());
     }
 
@@ -356,7 +392,7 @@ mod tests {
         drop(db);
         let store = Store::open(&path).unwrap();
         let db = store.connect().unwrap();
-        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0)).unwrap(), 4);
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0)).unwrap(), 5);
         let quick: i64 = db.query_row("SELECT count(*) FROM pragma_table_info('profiles') WHERE name='quick'", [], |row| row.get(0)).unwrap();
         assert_eq!(quick, 1);
         let firm: String = db.query_row("SELECT firm FROM drivers WHERE name='modbus-generic'", [], |row| row.get(0)).unwrap();
@@ -374,18 +410,19 @@ mod tests {
         second["modbus"]["extent"] = json!("auto");
         second["modbus"]["decoder"]["fields"][0]["factor"] = json!(10);
         second["modbus"]["decoder"]["fields"][0]["unit"] = Value::Null;
-        let (manifest, data) = catalog::tests::bundle(vec![first.clone(), second.clone()]);
-        let (version, sha256, maps, extensions) = catalog::verify(&manifest, &data).unwrap();
-        let bundle = Bundle { version: version.clone(), sha256, maps, extensions, tag: "v1".into(), url: "u".into(), published_at: "p".into() };
+        let (manifest, data) = catalog::tests::bundle(vec![first, second]);
+        let verified = catalog::verify(&manifest, &data, None).unwrap();
+        let bundle = Bundle { verified, tag: "v1".into(), url: "u".into(), published_at: "p".into() };
         store.import(&bundle).unwrap();
         store.import(&bundle).unwrap();
         let db = store.connect().unwrap();
-        let (info, maps) = active_maps(&db).unwrap().unwrap();
-        assert_eq!((info["version"].as_str(), info["maps"].as_u64()), (Some(version.as_str()), Some(2)));
-        assert_eq!(maps[0], first);
-        second["modbus"]["registers"] = json!("0:125 125:5");
-        assert_eq!(maps[1], second);
-        assert!(catalog::compare(&maps, &bundle.maps).is_empty(), "equivalent register windows are not a change");
+        let (info, maps, vocabulary) = active_maps(&db).unwrap().unwrap();
+        assert_eq!((info["version"].as_str(), info["maps"].as_u64(), vocabulary.len()), (Some(bundle.verified.version.as_str()), Some(2), 0));
+        let mut expected = bundle.verified.maps.clone();
+        expected[1]["modbus"]["registers"] = json!("0:125 125:5");
+        expected[1]["modbus"]["reads"][0]["registers"] = json!("0:125 125:5");
+        assert_eq!(maps, expected);
+        assert!(catalog::compare(&maps, &bundle.verified.maps).is_empty(), "equivalent register windows are not a change");
         let link: i64 = db.query_row("SELECT count(*) FROM catalog_maps m JOIN catalog_maps c ON c.id=m.check_map_id
             WHERE m.name='contrel-emm' AND c.name='contrel-new' AND c.catalog_id=m.catalog_id", [], |row| row.get(0)).unwrap();
         assert_eq!(link, 1, "the quick-check link is a foreign key inside the catalog");
@@ -393,12 +430,53 @@ mod tests {
             WHERE m.name='contrel-emm'", [], |row| row.get(0)).unwrap();
         assert_eq!(aliases, 2, "aliases are typed rows of their map");
         assert_eq!(db.prepare("PRAGMA foreign_key_check").unwrap().query([]).unwrap().next().unwrap().is_none(), true);
-        let plan: String = db.query_row("EXPLAIN QUERY PLAN SELECT address,quantity FROM catalog_blocks WHERE map_id=? ORDER BY ordinal", [1],
+        let plan: String = db.query_row("EXPLAIN QUERY PLAN SELECT address,quantity FROM read_blocks WHERE read_id=? ORDER BY ordinal", [1],
             |row| row.get(3)).unwrap();
         assert!(plan.contains("INDEX"), "{plan}");
         store.use_embedded().unwrap();
         assert!(active_maps(&db).unwrap().is_none());
         let count: i64 = db.query_row("SELECT count(*) FROM decoder_registers", [], |row| row.get(0)).unwrap();
         assert_eq!(count, 4, "the inactive import is kept until the next one");
+    }
+
+    #[test]
+    fn format_two_reads_fields_and_vocabulary_roundtrip() {
+        let (_folder, store) = store();
+        let (manifest, data, english) = catalog::tests::bundle_v2();
+        let verified = catalog::verify(&manifest, &data, Some(&english)).unwrap();
+        assert_eq!((verified.maps.len(), verified.writes, verified.vocabulary.len()), (1, 1, 2));
+        let bundle = Bundle { verified, tag: "v2".into(), url: "u".into(), published_at: "p".into() };
+        store.import(&bundle).unwrap();
+        let db = store.connect().unwrap();
+        let (_, maps, vocabulary) = active_maps(&db).unwrap().unwrap();
+        assert_eq!(maps, bundle.verified.maps, "reads and per-field functions in typed rows");
+        assert_eq!(vocabulary, bundle.verified.vocabulary);
+        assert_eq!(vocabulary[0]["texts"]["en"]["description"], "Active power");
+        let reads: i64 = db.query_row("SELECT count(*) FROM catalog_reads", [], |row| row.get(0)).unwrap();
+        assert_eq!(reads, 2);
+        assert_eq!(db.prepare("PRAGMA foreign_key_check").unwrap().query([]).unwrap().next().unwrap().is_none(), true);
+        let plan: String = db.query_row("EXPLAIN QUERY PLAN SELECT id,function,extent FROM catalog_reads WHERE map_id=? ORDER BY ordinal", [1],
+            |row| row.get(3)).unwrap();
+        assert!(plan.contains("INDEX"), "{plan}");
+    }
+
+    #[test]
+    fn version_four_imports_are_migrated_to_reads() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("profiles.sqlite3");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(concat!(include_str!("schema.sql"), include_str!("schema-v2.sql"), include_str!("schema-v3.sql"),
+            include_str!("schema-v4.sql"))).unwrap();
+        db.execute_batch(&format!("INSERT INTO map_catalogs(version,sha256,release_tag,release_url,published_at,imported_at,active)
+            VALUES('0123456789abcdef','{}','v1','u','p','i',1);
+            INSERT INTO catalog_maps(catalog_id,name,firm,model,function,extent) VALUES(1,'acme-m1','Acme','M1',4,'auto');
+            INSERT INTO catalog_blocks(map_id,ordinal,address,quantity) VALUES(1,0,0,125),(1,1,125,5);", "0".repeat(64))).unwrap();
+        drop(db);
+        let store = Store::open(&path).unwrap();
+        let db = store.connect().unwrap();
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0)).unwrap(), 5);
+        let (_, maps, _) = active_maps(&db).unwrap().unwrap();
+        assert_eq!(maps[0]["modbus"], json!({"function":4,"registers":"0:125 125:5","extent":"auto",
+            "reads":[{"function":4,"registers":"0:125 125:5","extent":"auto"}]}));
     }
 }

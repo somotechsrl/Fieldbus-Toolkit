@@ -259,7 +259,7 @@ mod tests {
         "sierra wireless", "{product} {manufacturer}", "{}; charset=utf-8", "HTTP header", "READY {url}",
         "catalogo incluso", "stdout del worker", "stderr del worker", "permission denied", "errno 13",
         "access is denied", "accesso negato", "os error 5", "os error 13", "illegal data address",
-        "Illegal data address",
+        "Illegal data address", "FC{function} {address}",
     ];
 
     /// Every message literal of the program must be in the source catalog, so a new

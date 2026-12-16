@@ -109,11 +109,25 @@ Modbus» in Configurazione mostra la fonte attiva e, su richiesta, confronta le
 mappe installate con l'ultima release del repository **pubblico**
 `somotechsrl/Modbus-Maps` (nuove, modificate, rimosse, alias), poi le
 importa.
-Nessuna credenziale: le release si scaricano anonimamente (asset
-`manifest.json` e `catalog.json`).
+Nessuna credenziale: le release si scaricano anonimamente. Si usa il
+**formato 2** (`manifest-v2.json`, `catalog-v2.json` e, se allineato, il
+vocabolario inglese `fields_en.json`); se una release non lo pubblica, il
+formato 1 (`manifest.json`, `catalog.json`).
+- **Formato 2**: ogni mappa ha `reads` (una lettura per funzione 1–4),
+  `decoder` (ogni campo con la funzione della propria lettura) e `writes`.
+  Il test legge in sequenza tutte le letture della mappa sulla stessa
+  connessione; il modulo mostra la prima. Cambiando la funzione nel modulo la
+  prova diventa una lettura personalizzata singola. Le **scritture** sono
+  verificate e scartate, mai salvate né offerte: le prove restano in sola
+  lettura (il confronto indica quante sono state ignorate).
+- **Vocabolario dei campi**: nomi canonici con unità, classe e descrizione in
+  italiano e inglese. Nei risultati il circolino «i» accanto al campo ne mostra
+  la descrizione nella lingua dell'interfaccia (anche schemi `{n}`,
+  `_unit_<n>`, `_sf` e campi `x_` dei costruttori).
 - Il pacchetto è verificato con il manifest (dimensione, SHA-256, versione,
   numero di mappe) e con le regole del motore; le estensioni sono escluse.
-- Le mappe importate sono salvate in tabelle SQLite tipizzate (schema 4) e
+- Le mappe importate sono salvate in tabelle SQLite tipizzate (schema 5: mappe, letture e blocchi, campi del decoder
+  con funzione, alias, vocabolario e testi per lingua) e
   restano attive ai riavvii; «Usa mappe incorporate» torna al catalogo del
   programma. I profili salvati su mappe rimosse restano utilizzabili.
 - **Alias**: in Modbus-Maps una mappa ha una sola definizione; i nomi
@@ -125,11 +139,12 @@ Nessuna credenziale: le release si scaricano anonimamente (asset
   passa al nome canonico al successivo salvataggio. Le mappe incorporate
   diventate alias non compaiono più come doppioni: il confronto le mostra come
   «Alias» con la mappa che le sostituisce.
-- **Nuove versioni**: all'apertura dell'interfaccia il programma fa una sola
-  richiesta anonima a ciascun repository pubblico (release del programma
+- **Nuove versioni**: all'apertura dell'interfaccia e poi ogni ora il
+  programma fa una richiesta anonima a ciascun repository pubblico (release del programma
   `somotechsrl/Fieldbus-Tookit` e `somotechsrl/Modbus-Maps`) e, se c'è una
   versione più recente o una release di mappe diversa da quella attiva, lo
-  segnala nella barra di stato. Nulla viene scaricato o installato: il
+  segnala nella barra di stato. Ogni avviso compare una sola volta e mai
+  durante un test in corso. Nulla viene scaricato o installato: il
   download e l'importazione delle mappe restano azioni esplicite; senza rete
   il controllo tace.
 - **Check rapido**: una mappa completa può indicare con `check` la propria
