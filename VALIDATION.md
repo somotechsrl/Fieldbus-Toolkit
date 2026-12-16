@@ -124,3 +124,17 @@ Interfaccia e manuale in italiano e inglese. Build con `tools/release.py`
 (58 test, manuali IT/EN, DEB, ZIP, MSI), `deb_check`, `deb_usb_check`,
 `windows_check`, `msi_check` (anche aggiornamento) superati; installazione
 locale 0.1.10 con self-test OK.
+
+## Check rapido — 16 dicembre 2026
+
+Casella «Check rapido» che legge la mappa di verifica collegata dal campo
+`check` di Modbus-Maps. Schema SQLite 3 (`catalog_maps.check_map_id` con chiave
+esterna, `profiles.quick`), migrazioni da 0, 1 e 2.
+
+- `cargo test`: 61 test superati, compresa la prova completa su server con
+  GitHub e dispositivo Modbus TCP simulati (una sola richiesta, funzione 4,
+  registri della mappa rapida, valori decodificati) e il profilo che conserva
+  i registri completi.
+- `browser_check` superato a 1440 e 390 px: casella disattivata senza
+  collegamento, valori della mappa rapida e ripristino, nessuno spostamento di
+  scheda, barra di stato e riga comandi, casella 16×16 e «i» circolare.

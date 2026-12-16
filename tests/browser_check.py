@@ -30,7 +30,7 @@ def italian_left(page):
 def english(page,width,fresh):
  status=rect(page,'#status');results=rect(page,'#resultsCard');config=rect(page,'#configCard')
  page.locator('#lang').select_option('en')
- expect(page.locator('html')).to_have_attribute('lang','en');expect(page.locator('#start')).to_have_text('Start test')
+ expect(page.locator('html')).to_have_attribute('lang','en');expect(page.locator('#start')).to_have_text('Start test');expect(page.locator('.quick-check label')).to_have_text('Quick check');assert 'Reads the quick-check map' in page.locator('.quick-check .info').get_attribute('data-help')
  expect(page.locator('#manual')).to_have_attribute('href','/manuale?lang=en');expect(page.locator('#manual')).to_have_text('Manual')
  expect(page.locator('#status')).to_have_text('Profile loaded')
  # The switch reloads the results from the server (none here): only sizes are comparable.
@@ -126,6 +126,29 @@ try:
    assert page.locator('#status').bounding_box()==before
    assert page.locator('#results').bounding_box()==results
    assert page.locator('#status').evaluate('(e)=>e.scrollHeight>e.clientHeight')
+   # Quick check: off and disabled without a link; with a link it reads the quick map and restores the full one.
+   expect(page.locator('#quick')).to_be_disabled();expect(page.locator('#quick')).not_to_be_checked()
+   quick_box=page.locator('#quick').bounding_box();assert quick_box['width']==quick_box['height']==16,quick_box
+   start_box=page.locator('#start').bounding_box();group=page.locator('.quick-check').bounding_box();quick_info=page.locator('.quick-check .info').bounding_box()
+   assert abs(group['height']-start_box['height'])<0.5 and abs((group['y']+group['height']/2)-(start_box['y']+start_box['height']/2))<1.5,(group,start_box)
+   assert quick_info['width']==quick_info['height']==22,quick_info
+   page.evaluate("""()=>{const full=drivers.find(d=>d.name==='contrel-emm');full.check='contrel-emm-check'
+    drivers.push({name:'contrel-emm-check',firm:full.firm,model:'EMM (verifica)',protocol:'Modbus',kind:'modbus',executable:true,modbus:{function:4,registers:'100:2'}})}""")
+   page.locator('#firm').select_option('');page.locator('#driver').select_option('contrel-emm')
+   assert 'contrel-emm-check' not in page.locator('#driver option').evaluate_all('(options)=>options.map(o=>o.value)'),'quick maps are not listed as drivers'
+   full_registers=page.locator('#registers').input_value();full_function=page.locator('#function').input_value()
+   expect(page.locator('#quick')).to_be_enabled();layout=rect(page,'#configCard');status_box=rect(page,'#status');actions=rect(page,'#configCard .actions')
+   page.locator('#quick').check()
+   expect(page.locator('#registers')).to_have_value('100:2');expect(page.locator('#function')).to_have_value('4')
+   expect(page.locator('#registers')).to_be_disabled();expect(page.locator('#status')).to_have_text('Check rapido: contrel-emm-check')
+   page.locator('#configCard .actions').screenshot(path=str(ROOT/'build'/f'quick-{width}.png'))
+   assert (rect(page,'#configCard'),rect(page,'#status'),rect(page,'#configCard .actions'))==(layout,status_box,actions),(rect(page,'#configCard'),layout,rect(page,'#status'),status_box)
+   sent=page.evaluate('config()');assert (sent['quick'],sent['registers'],sent['function'])==(1,full_registers,full_function),sent
+   page.locator('#quick').uncheck()
+   expect(page.locator('#registers')).to_have_value(full_registers);expect(page.locator('#registers')).to_be_enabled();expect(page.locator('#status')).to_have_text('Mappa completa: contrel-emm')
+   page.locator('#quick').check();page.locator('#driver').select_option('modbus-generic')
+   expect(page.locator('#quick')).to_be_disabled();expect(page.locator('#quick')).not_to_be_checked();expect(page.locator('#registers')).to_be_enabled()
+   assert page.evaluate('document.documentElement.scrollWidth')<=width
    page.locator('.info').first.click();box=page.locator('.info').first.bounding_box();assert box['width']==box['height']==22;expect(page.locator('#help')).to_be_visible();page.locator('#closeHelp').click()
    page.locator('#driver').select_option('modbus-generic');page.locator('#transport').select_option('tcp');page.locator('#host').fill('127.0.0.1');page.locator('#units').fill('1-5,6,7,8');page.locator('#profileName').fill('Banco '+str(width));page.locator('#save').click();expect(page.locator('#status')).to_have_text('Profilo salvato');page.wait_for_timeout(700);expect(page.locator('#status')).to_have_text('Profilo salvato')
    saved_profile=page.locator('#profiles').input_value()

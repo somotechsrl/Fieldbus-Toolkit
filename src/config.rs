@@ -28,10 +28,20 @@ pub struct Config {
     pub adapter_fingerprint: String,
     pub rts: String,
     pub dtr: String,
+    /// Quick check (0/1): read the quick-check map linked by the driver (`check`).
+    #[serde(default)]
+    pub quick: u8,
+    /// Quick-check map resolved from the catalog; empty without quick check.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub check: String,
 }
 
 impl Config {
     pub fn parse(data: &Value, require_device: bool) -> Result<Self> {
+        Self::parse_in(data, require_device, &catalog::current())
+    }
+
+    fn parse_in(data: &Value, require_device: bool, catalog: &catalog::Catalog) -> Result<Self> {
         if !data.is_object() {
             bail!("Configurazione non valida");
         }
@@ -41,7 +51,6 @@ impl Config {
             None => default.into(),
         };
         let driver = string("driver", "aurora-proprietary");
-        let catalog = catalog::current();
         let entry = catalog.drivers.iter().find(|item| item["name"] == driver).context("Driver non disponibile")?;
         let mut values = json!({"driver": driver});
         for (key, default, low, high) in [
@@ -61,7 +70,25 @@ impl Config {
             values[key] = json!(value);
         }
         let legacy = entry["legacy"]["protocol"].as_str();
-        let registers = string("registers", entry["modbus"]["registers"].as_str().unwrap_or("0:1"));
+        let quick = match string("quick", "0").as_str() {
+            "0" | "false" => 0,
+            "1" | "true" => 1,
+            _ => bail!("Valore non valido: quick"),
+        };
+        let mut registers = string("registers", entry["modbus"]["registers"].as_str().unwrap_or("0:1"));
+        let mut check = String::new();
+        if quick == 1 {
+            // The quick check reads the linked map as published: function and registers
+            // come from that map, not from the form.
+            let name = entry["check"].as_str().context("Nessuna mappa di check rapido per questo driver")?;
+            let map = catalog.drivers.iter().find(|item| item["name"] == name)
+                .with_context(|| format!("Mappa di check rapido non disponibile: {name}"))?;
+            values["function"] = map["modbus"]["function"].clone();
+            registers = map["modbus"]["registers"].as_str().context("Mappa di check rapido senza registri")?.into();
+            check = name.into();
+        }
+        values["quick"] = json!(quick);
+        values["check"] = json!(check);
         for (key, value) in [
             ("device", string("device", "")), ("host", string("host", "")),
             ("transport", string("transport", "rtu")), ("units", string("units", "1")),
@@ -119,9 +146,22 @@ impl Config {
         Ok(config)
     }
 
-    /// The catalog entry of the driver; Null if the active catalog no longer has it.
+    /// The map the test reads: the quick-check map when requested, otherwise the driver.
+    pub fn map(&self) -> &str {
+        if self.check.is_empty() { &self.driver } else { &self.check }
+    }
+    /// The configuration the worker runs: the quick-check map as driver.
+    pub fn effective(&self) -> Self {
+        let mut config = self.clone();
+        if !config.check.is_empty() {
+            config.driver = std::mem::take(&mut config.check);
+            config.quick = 0;
+        }
+        config
+    }
+    /// The catalog entry of the map read; Null if the active catalog no longer has it.
     pub fn driver(&self) -> Value {
-        catalog::current().drivers.iter().find(|item| item["name"] == self.driver).cloned().unwrap_or_default()
+        catalog::current().drivers.iter().find(|item| item["name"] == self.map()).cloned().unwrap_or_default()
     }
     pub fn unit_ids(&self) -> Result<Vec<u8>> {
         if self.driver()["legacy"]["protocol"] == "refusol" {
@@ -242,6 +282,32 @@ mod tests {
         for host in ["", "example.com", "http://192.168.1.10", "0.0.0.0", "224.0.0.1"] {
             assert!(tcp(host).is_err(), "{host}");
         }
+    }
+
+    #[test]
+    fn quick_check_reads_the_linked_map() {
+        let mut full = json!({"name":"acme-full","firm":"Acme","model":"M","protocol":"Modbus","kind":"modbus","executable":true,
+            "check":"acme-full-check","modbus":{"function":3,"registers":"0:40"}});
+        let quick = json!({"name":"acme-full-check","firm":"Acme","model":"M (verifica)","protocol":"Modbus","kind":"modbus",
+            "executable":true,"modbus":{"function":4,"registers":"100:5"}});
+        let mut catalog = catalog::embedded();
+        catalog.drivers.extend([full.clone(), quick]);
+        let data = json!({"driver":"acme-full","device":"COM1","registers":"0:40","function":3,"quick":true});
+        let config = Config::parse_in(&data, true, &catalog).unwrap();
+        assert_eq!((config.function, config.registers.as_str(), config.map()), (4, "100:5", "acme-full-check"));
+        let worker = config.effective();
+        assert_eq!((worker.driver.as_str(), worker.quick, worker.check.as_str()), ("acme-full-check", 0, ""));
+        let again = Config::parse_in(&serde_json::to_value(&worker).unwrap(), true, &catalog).unwrap();
+        assert_eq!((again.map(), again.function, again.registers.as_str()), ("acme-full-check", 4, "100:5"));
+        // Without quick check the form is read as is; a driver without link refuses it.
+        let plain = Config::parse_in(&json!({"driver":"acme-full","device":"COM1","quick":false}), true, &catalog).unwrap();
+        assert_eq!((plain.map(), plain.registers.as_str()), ("acme-full", "0:40"));
+        assert!(Config::parse_in(&with("quick", json!(true)), true, &catalog).is_err());
+        assert!(Config::parse_in(&with("quick", json!("maybe")), true, &catalog).is_err());
+        full["check"] = json!("missing-check");
+        let mut catalog = catalog::embedded();
+        catalog.drivers.push(full);
+        assert!(Config::parse_in(&data, true, &catalog).is_err());
     }
 
     #[test]

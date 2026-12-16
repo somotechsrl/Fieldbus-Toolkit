@@ -6,7 +6,7 @@ use std::{env, fs, path::{Path, PathBuf}, sync::Arc, time::Duration};
 
 const FIELDS: &[&str] = &["transport", "device", "host", "baudrate", "bits", "parity", "stopbits",
     "timeout_ms", "budget_s", "retries", "retry_delay_ms", "expected", "port", "function", "rts", "dtr",
-    "adapter_fingerprint"];
+    "adapter_fingerprint", "quick"];
 
 pub struct Store(PathBuf);
 
@@ -26,9 +26,10 @@ impl Store {
         let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: u32 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
-            0 => transaction.execute_batch(concat!(include_str!("schema.sql"), include_str!("schema-v2.sql")))?,
-            1 => transaction.execute_batch(include_str!("schema-v2.sql"))?,
-            2 => (),
+            0 => transaction.execute_batch(concat!(include_str!("schema.sql"), include_str!("schema-v2.sql"), include_str!("schema-v3.sql")))?,
+            1 => transaction.execute_batch(concat!(include_str!("schema-v2.sql"), include_str!("schema-v3.sql")))?,
+            2 => transaction.execute_batch(include_str!("schema-v3.sql"))?,
+            3 => (),
             _ => bail!("Versione del database profili non supportata: {version}"),
         }
         sync_drivers(&transaction, &catalog::current())?;
@@ -88,6 +89,11 @@ impl Store {
                     transaction.execute("INSERT INTO decoder_registers(field_id,ordinal,address) VALUES(?,?,?)", params![field_id, ordinal, address.as_u64()])?;
                 }
             }
+        }
+        // Quick-check links, resolved inside the same catalog once every map exists.
+        for map in bundle.maps.iter().filter(|map| map["check"].is_string()) {
+            transaction.execute("UPDATE catalog_maps SET check_map_id=(SELECT id FROM catalog_maps WHERE catalog_id=?1 AND name=?3)
+                WHERE catalog_id=?1 AND name=?2", params![catalog, map["name"].as_str(), map["check"].as_str()])?;
         }
         transaction.commit()?;
         Ok(())
@@ -152,10 +158,16 @@ impl Store {
         if name.is_empty() || name.chars().count() > 80 || name.chars().any(|character| character < ' ') {
             bail!("Nome profilo non valido");
         }
-        let config = Config::parse(data, false)?;
+        // The profile keeps the form (function and registers of the driver) and the
+        // quick-check flag; the quick-check map is resolved again at every test.
+        let quick = Config::parse(data, false)?.quick;
+        let mut form = data.clone();
+        form["quick"] = json!(0);
+        let config = Config::parse(&form, false)?;
         let units = config.unit_ids()?;
         let blocks = config.register_blocks(false)?;
-        let fields: Map<String, Value> = serde_json::to_value(&config)?.as_object().unwrap().clone();
+        let mut fields: Map<String, Value> = serde_json::to_value(&config)?.as_object().unwrap().clone();
+        fields.insert("quick".into(), json!(quick));
         let mut db = self.connect()?;
         let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let driver: i64 = transaction.query_row("SELECT id FROM drivers WHERE name=?", [&config.driver], |row| row.get(0))?;
@@ -223,7 +235,8 @@ fn active_maps(db: &Connection) -> Result<Option<(Value, Vec<Value>)>> {
     ).optional()? else { return Ok(None) };
     let mut maps = Vec::new();
     let mut query = db.prepare("SELECT m.id,m.name,m.directory,m.family,m.firm,m.model,m.description,m.status,m.function,m.extent,m.source,
-        d.id,d.kind,d.class_name,d.model,d.rated_power_w FROM catalog_maps m LEFT JOIN map_decoders d ON d.map_id=m.id WHERE m.catalog_id=? ORDER BY m.id")?;
+        d.id,d.kind,d.class_name,d.model,d.rated_power_w,c.name FROM catalog_maps m LEFT JOIN map_decoders d ON d.map_id=m.id
+        LEFT JOIN catalog_maps c ON c.id=m.check_map_id WHERE m.catalog_id=? ORDER BY m.id")?;
     let mut blocks = db.prepare("SELECT address,quantity FROM catalog_blocks WHERE map_id=? ORDER BY ordinal")?;
     let mut fields = db.prepare("SELECT f.id,f.name,f.output,f.type,f.factor,f.unit FROM decoder_fields f WHERE f.decoder_id=? ORDER BY f.ordinal")?;
     let mut registers = db.prepare("SELECT address FROM decoder_registers WHERE field_id=? ORDER BY ordinal")?;
@@ -234,7 +247,7 @@ fn active_maps(db: &Connection) -> Result<Option<(Value, Vec<Value>)>> {
         let windows = blocks.query_map([id], |row| Ok(format!("{}:{}", row.get::<_, u16>(0)?, row.get::<_, u16>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut map = json!({"name":text(1)?,"directory":text(2)?,"family":text(3)?,"firm":text(4)?,"model":text(5)?,"description":text(6)?,
-            "status":text(7)?,"modbus":{"function":row.get::<_, u8>(8)?,"registers":windows.join(" "),"extent":text(9)?,"source":text(10)?}});
+            "status":text(7)?,"check":text(16)?,"modbus":{"function":row.get::<_, u8>(8)?,"registers":windows.join(" "),"extent":text(9)?,"source":text(10)?}});
         if let Some(decoder) = row.get::<_, Option<i64>>(11)? {
             let mut items = Vec::new();
             let mut field_rows = fields.query([decoder])?;
@@ -279,6 +292,7 @@ mod tests {
         assert_eq!((profile["units"].as_str(), profile["registers"].as_str()), (Some("1,2,3,13"), Some("0:2 10:3")));
         assert_eq!(profile["adapter_fingerprint"], "b".repeat(64));
         assert!(profile.get("adapter_token").is_none(), "the per-session token is not persisted");
+        assert_eq!(profile["quick"], 0);
         let mut changed = config.clone();
         changed["units"] = json!("13");
         assert_eq!(store.save("Banco", &changed).unwrap(), id);
@@ -318,7 +332,7 @@ mod tests {
         let id = store.save("Banco", &json!({"driver":"modbus-generic","units":"5"})).unwrap();
         let path = folder.path().join("profiles.sqlite3");
         assert_eq!(Store::open(&path).unwrap().get(id).unwrap()["units"], "5");
-        Connection::open(&path).unwrap().pragma_update(None, "user_version", 3).unwrap();
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", 4).unwrap();
         assert!(Store::open(&path).is_err());
     }
 
@@ -332,7 +346,9 @@ mod tests {
         drop(db);
         let store = Store::open(&path).unwrap();
         let db = store.connect().unwrap();
-        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0)).unwrap(), 2);
+        assert_eq!(db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0)).unwrap(), 3);
+        let quick: i64 = db.query_row("SELECT count(*) FROM pragma_table_info('profiles') WHERE name='quick'", [], |row| row.get(0)).unwrap();
+        assert_eq!(quick, 1);
         let firm: String = db.query_row("SELECT firm FROM drivers WHERE name='modbus-generic'", [], |row| row.get(0)).unwrap();
         assert_eq!(firm, "Generico", "labels of existing drivers follow the catalog");
     }
@@ -342,6 +358,7 @@ mod tests {
         let (_folder, store) = store();
         let mut first = catalog::tests::map("contrel-emm", "4096:78 4240:4");
         first["modbus"]["decoder"]["rated_power_w"] = json!(3000);
+        first["check"] = json!("contrel-new");
         let mut second = catalog::tests::map("contrel-new", "0:130");
         second["modbus"]["extent"] = json!("auto");
         second["modbus"]["decoder"]["fields"][0]["factor"] = json!(10);
@@ -358,6 +375,9 @@ mod tests {
         second["modbus"]["registers"] = json!("0:125 125:5");
         assert_eq!(maps[1], second);
         assert!(catalog::compare(&maps, &bundle.maps).is_empty(), "equivalent register windows are not a change");
+        let link: i64 = db.query_row("SELECT count(*) FROM catalog_maps m JOIN catalog_maps c ON c.id=m.check_map_id
+            WHERE m.name='contrel-emm' AND c.name='contrel-new' AND c.catalog_id=m.catalog_id", [], |row| row.get(0)).unwrap();
+        assert_eq!(link, 1, "the quick-check link is a foreign key inside the catalog");
         assert_eq!(db.prepare("PRAGMA foreign_key_check").unwrap().query([]).unwrap().next().unwrap().is_none(), true);
         let plan: String = db.query_row("EXPLAIN QUERY PLAN SELECT address,quantity FROM catalog_blocks WHERE map_id=? ORDER BY ordinal", [1],
             |row| row.get(3)).unwrap();

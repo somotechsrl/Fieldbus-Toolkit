@@ -160,6 +160,47 @@ fn modbus_maps_are_checked_imported_and_kept_across_restarts() {
 }
 
 #[test]
+fn quick_check_reads_the_linked_map() {
+    let full = json!({"name":"acme-full","firm":"Acme","model":"M","status":"active","check":"acme-full-check",
+        "modbus":{"function":3,"registers":"0:40"}});
+    let quick = json!({"name":"acme-full-check","firm":"Acme","model":"M (verifica)","status":"active",
+        "modbus":{"function":4,"registers":"100:2","decoder":{"kind":"meter","fields":[
+            {"name":"power","regs":[100,101],"type":"ulong","factor":1,"unit":"W"}]}}});
+    let base = github(json!([full, quick]));
+    let folder = tempfile::tempdir().unwrap();
+    let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base)]);
+    let (_, check) = server.api("/api/maps/check", Some(json!({})));
+    assert_eq!(server.api("/api/maps/import", Some(json!({"version":check["remote"]["version"]}))).0, 200);
+    let (_, catalog) = server.api("/api/catalog", None);
+    let entry = catalog["drivers"].as_array().unwrap().iter().find(|item| item["name"] == "acme-full").unwrap().clone();
+    assert_eq!(entry["check"], "acme-full-check");
+
+    // The form sends the full map; the quick check reads the linked map only.
+    let (port, device) = tcp_device(false);
+    let (status, started) = server.api("/api/start", Some(json!({"driver":"acme-full","transport":"tcp","host":"127.0.0.1",
+        "port":port,"units":"5","function":3,"registers":"0:40","budget_s":5,"quick":1})));
+    assert_eq!(status, 200, "{started}");
+    let state = server.wait();
+    assert_eq!((state["state"].as_str(), state["config"]["check"].as_str()), (Some("done"), Some("acme-full-check")), "{state}");
+    let frames = device.join().unwrap();
+    assert_eq!(frames.len(), 1);
+    assert_eq!((frames[0][7], u16::from_be_bytes([frames[0][8], frames[0][9]]), u16::from_be_bytes([frames[0][10], frames[0][11]])), (4, 100, 2));
+    let (_, csv) = server.request("GET", "/api/export", None, &[("X-Toolkit-Token", &server.token)]);
+    assert!(String::from_utf8_lossy(&csv).contains("power"), "decoded with the quick-check map");
+
+    // Profiles keep the full registers and the flag; drivers without a link refuse it.
+    let (code, saved) = server.api("/api/save", Some(json!({"name":"Rapido","config":{"driver":"acme-full","units":"5",
+        "function":3,"registers":"0:40","quick":1}})));
+    assert_eq!(code, 200, "{saved}");
+    let (_, profile) = server.api(&format!("/api/profile?id={}", saved["id"]), None);
+    assert_eq!((profile["registers"].as_str(), profile["function"].as_u64(), profile["quick"].as_u64()), (Some("0:40"), Some(3), Some(1)));
+    let (status, refused) = server.api("/api/start", Some(json!({"driver":"modbus-generic","transport":"tcp","host":"127.0.0.1",
+        "port":port,"quick":1})));
+    assert_eq!(status, 400, "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("check rapido"), "{refused}");
+}
+
+#[test]
 fn missing_releases_are_reported() {
     let folder = tempfile::tempdir().unwrap();
     let empty = tiny_http::Server::http("127.0.0.1:0").unwrap();

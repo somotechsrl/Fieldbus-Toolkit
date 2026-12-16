@@ -88,7 +88,7 @@ pub fn merge(remote: &[Value], configured: &[String], info: Value) -> Catalog {
         let name = item["name"].as_str().unwrap_or_default();
         if let Some(map) = remote.iter().find(|map| map["name"] == name) {
             let mut entry = item.clone();
-            for key in ["directory", "family", "firm", "model", "description"] {
+            for key in ["directory", "family", "firm", "model", "description", "check"] {
                 if map[key].is_string() {
                     entry[key] = map[key].clone();
                 }
@@ -105,7 +105,7 @@ pub fn merge(remote: &[Value], configured: &[String], info: Value) -> Catalog {
     }
     for map in remote.iter().filter(|map| !EMBEDDED.iter().any(|item| item["name"] == map["name"])) {
         let mut entry = json!({"name":map["name"],"directory":map["directory"],"family":map["family"],
-            "firm":map["firm"],"model":map["model"],"description":map["description"],"protocol":"Modbus",
+            "firm":map["firm"],"model":map["model"],"description":map["description"],"check":map["check"],"protocol":"Modbus",
             "kind":"modbus","executable":true,"modbus":map["modbus"]});
         entry.as_object_mut().unwrap().retain(|_, value| !value.is_null());
         drivers.push(entry);
@@ -131,7 +131,7 @@ pub fn compare(active: &[Value], remote: &[Value]) -> Vec<Value> {
     for map in remote {
         match active.iter().find(|item| item["name"] == map["name"]) {
             None => changes.push(label(map, "added")),
-            Some(item) if ["firm", "model", "description"].iter().any(|key| !map[key].is_null() && item[key] != map[key])
+            Some(item) if ["firm", "model", "description", "check"].iter().any(|key| !map[key].is_null() && item[key] != map[key])
                 || map["modbus"].as_object().into_iter().flatten().any(|(key, value)| !same(key, &item["modbus"][key], value)) =>
                 changes.push(label(map, "changed")),
             Some(_) => (),
@@ -224,6 +224,15 @@ pub fn verify(manifest: &Value, data: &[u8]) -> Result<(String, String, Vec<Valu
         }
         maps.push(map.clone());
     }
+    // Quick-check links name another map of the same bundle, without chains.
+    for map in &maps {
+        if map["check"].is_null() {
+            continue;
+        }
+        let name = map["name"].as_str().unwrap_or_default();
+        let target = text(&map["check"], 64).and_then(|check| maps.iter().find(|item| item["name"] == check && item["name"] != map["name"]));
+        ensure!(target.is_some_and(|target| target["check"].is_null()), "Mappa {name}: mappa di check rapido non valida");
+    }
     Ok((version.to_string(), sha256, maps, extensions))
 }
 
@@ -299,6 +308,23 @@ pub mod tests {
         let (manifest, data) = bundle(vec![layout, map("b", "1")]);
         let (_, _, maps, extensions) = verify(&manifest, &data).unwrap();
         assert_eq!((maps.len(), extensions), (1, vec!["higeco-gwc".to_string()]));
+    }
+
+    #[test]
+    fn quick_check_links_stay_inside_the_bundle() {
+        let linked = |check: &str| { let mut full = map("contrel-emm", "4096:2"); full["check"] = json!(check); full };
+        let (manifest, data) = bundle(vec![linked("contrel-emm-check"), map("contrel-emm-check", "4096:2")]);
+        let (_, _, maps, _) = verify(&manifest, &data).unwrap();
+        let catalog = merge(&maps, &[], json!({}));
+        let emm = catalog.drivers.iter().find(|item| item["name"] == "contrel-emm").unwrap();
+        assert_eq!(emm["check"], "contrel-emm-check");
+        let mut chained = map("contrel-emm-check", "4096:2");
+        chained["check"] = json!("contrel-emm");
+        for maps in [vec![linked("missing")], vec![linked("contrel-emm")], vec![linked("contrel-emm-check"), chained],
+                     vec![linked("Bad Name"), map("contrel-emm-check", "4096:2")]] {
+            let (manifest, data) = bundle(maps.clone());
+            assert!(verify(&manifest, &data).is_err(), "{maps:?}");
+        }
     }
 
     #[test]

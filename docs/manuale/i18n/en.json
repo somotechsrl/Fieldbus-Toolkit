@@ -1,6 +1,11 @@
 {
- "language": {"code": "en", "name": "English"},
- "files": {"title": "User manual"},
+ "language": {
+  "code": "en",
+  "name": "English"
+ },
+ "files": {
+  "title": "User manual"
+ },
  "messages": {
   "cover.1": "Fieldbus Toolkit {{VERSION}} — User manual",
   "cover.2": "Studio Rizzi",
@@ -162,6 +167,7 @@
   "sicurezza.3": "Tests are read only; there are no write, reboot or reset commands.",
   "sicurezza.4": "Profiles and imported maps are stored in SQLite with typed tables.",
   "sicurezza.5": "No plant, VPN or MQTT credentials are used or stored.",
-  "sicurezza.6": "Fieldbus Toolkit {{VERSION}} · User manual · © Studio Rizzi. Screenshots are generated automatically from version {{VERSION}} with a local Modbus simulator."
+  "sicurezza.6": "Fieldbus Toolkit {{VERSION}} · User manual · © Studio Rizzi. Screenshots are generated automatically from version {{VERSION}} with a local Modbus simulator.",
+  "test.8": "<b>Quick check</b> — For many devices the Modbus-Maps catalog contains a short verification map: a single request with identity or state and one live measurement. With <span class=\"ui\">Quick check</span> enabled the test reads that map instead of the full map, useful to confirm address, parameters and wiring in a few seconds. The box is available only for drivers that have a quick map (after importing the catalog from GitHub); the function and registers of the quick map appear in the advanced parameters, which can be edited again by unticking the box. Profiles remember the choice."
  }
 }

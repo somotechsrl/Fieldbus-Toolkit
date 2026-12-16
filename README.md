@@ -112,10 +112,17 @@ Nessuna credenziale: le release si scaricano anonimamente (asset
 `manifest.json` e `catalog.json`).
 - Il pacchetto è verificato con il manifest (dimensione, SHA-256, versione,
   numero di mappe) e con le regole del motore; le estensioni sono escluse.
-- Le mappe importate sono salvate in tabelle SQLite tipizzate (schema 2) e
+- Le mappe importate sono salvate in tabelle SQLite tipizzate (schema 3) e
   restano attive ai riavvii; «Usa mappe incorporate» torna al catalogo del
   programma. I profili salvati su mappe rimosse restano utilizzabili.
 - Nessun contatto con GitHub senza un'azione esplicita dell'utente.
+- **Check rapido**: una mappa completa può indicare con `check` la propria
+  mappa di verifica (una richiesta breve con identità o stato e una misura
+  viva). Con la casella «Check rapido» il server legge quella mappa: funzione
+  e registri vengono dalla mappa rapida, non dal modulo; il collegamento è
+  salvato come chiave esterna (`catalog_maps.check_map_id`) e i profili
+  conservano i registri completi e il flag (`profiles.quick`). Le mappe rapide
+  non compaiono come driver nell'elenco.
 
 ## Indipendenza e motore condiviso
 

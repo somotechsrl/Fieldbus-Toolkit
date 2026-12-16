@@ -167,6 +167,7 @@
   "sicurezza.3": "Le prove sono in sola lettura; non esistono comandi di scrittura, riavvio o reset.",
   "sicurezza.4": "Profili e mappe importate sono salvati in SQLite con tabelle tipizzate.",
   "sicurezza.5": "Nessuna credenziale di impianto, VPN o MQTT viene usata o salvata.",
-  "sicurezza.6": "Fieldbus Toolkit {{VERSION}} · Manuale operativo · © Studio Rizzi. Le schermate sono generate automaticamente dalla versione {{VERSION}} con un simulatore Modbus locale."
+  "sicurezza.6": "Fieldbus Toolkit {{VERSION}} · Manuale operativo · © Studio Rizzi. Le schermate sono generate automaticamente dalla versione {{VERSION}} con un simulatore Modbus locale.",
+  "test.8": "<b>Check rapido</b> — Per molti dispositivi il catalogo Modbus-Maps contiene una mappa di verifica breve: una sola richiesta con identità o stato e una misura viva. Con <span class=\"ui\">Check rapido</span> attivo la prova legge quella mappa al posto della mappa completa, utile per confermare indirizzo, parametri e cablaggio in pochi secondi. La casella è disponibile solo per i driver che hanno una mappa rapida (dopo l'importazione del catalogo da GitHub); funzione e registri della mappa rapida compaiono nei parametri avanzati, che si possono modificare di nuovo togliendo la spunta. I profili ricordano la scelta."
  }
 }

@@ -279,6 +279,16 @@
   "Indirizzo risposta Modbus non corrispondente": "Modbus response address does not match",
   "Funzione o quantità risposta Modbus non valida": "Invalid Modbus response function or count",
   "Porta seriale già in uso da un altro processo": "Serial port already in use by another process",
-  "Blocco porta seriale non riuscito": "Serial port lock failed"
+  "Blocco porta seriale non riuscito": "Serial port lock failed",
+  "Check rapido": "Quick check",
+  "Informazioni sul check rapido": "About the quick check",
+  "Legge la mappa di check rapido collegata al driver: una sola richiesta breve con identità o stato e una misura viva, per verificare indirizzo, parametri e cablaggio prima della mappa completa. Funzione e registri sono quelli della mappa rapida; disponibile solo per i driver che la prevedono (catalogo Modbus-Maps importato).": "Reads the quick-check map linked to the driver: a single short request with identity or state and one live measurement, to verify address, parameters and wiring before the full map. Function and registers come from the quick map; available only for drivers that provide one (imported Modbus-Maps catalog).",
+  "Check rapido: {map}": "Quick check: {map}",
+  "Mappa completa: {map}": "Full map: {map}",
+  "Nessuna mappa di check rapido per questo driver": "No quick-check map for this driver",
+  "Mappa di check rapido non disponibile: {name}": "Quick-check map not available: {name}",
+  "Mappa di check rapido senza registri": "Quick-check map without registers",
+  "Valore non valido: quick": "Invalid value: quick",
+  "Mappa {name}: mappa di check rapido non valida": "Map {name}: invalid quick-check map"
  }
 }
