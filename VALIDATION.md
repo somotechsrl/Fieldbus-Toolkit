@@ -79,3 +79,20 @@ Il launcher Windows non è firmato digitalmente. Distribuire l’intera cartella
   altezza, barra di stato e dialogo a dimensioni stabili con errore di rete.
   Corrette nel test due corse con il polling (legenda iniziale, risultati
   simulati).
+
+## Release 0.1.8 — 16 dicembre 2026
+
+Comprende l'allineamento del motore condiviso, i tipi signed/float del decoder
+e l'esclusione delle estensioni (0.1.7, mai pubblicata), il dialogo della
+traccia, «Aggiorna DB Modbus» e il manuale operativo.
+
+- `tools/release.py`: test in container superati, manuale generato con
+  schermate reali, DEB, ZIP e MSI costruiti.
+- `deb_check`, `deb_usb_check`, `windows_check`, `msi_check` (anche
+  aggiornamento dalla versione precedente) superati.
+- Installazione locale da 0.1.7 a 0.1.8: `--version` 0.1.8, self-test OK;
+  migrazione del database profili alla versione 2 provata prima su una copia
+  (schema 2, nessuna chiave esterna orfana).
+- Nessun adattatore, impianto o GitHub reale interrogato: il repository
+  Modbus-Maps non esiste ancora, la verifica delle mappe è provata con un
+  finto GitHub locale.
