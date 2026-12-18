@@ -91,8 +91,13 @@ fn shutdown_stops_the_process() {
     }
 }
 
-/// A public GitHub repository with one release of the Modbus map bundle.
+/// A public GitHub repository with one release of the Modbus maps in format 2.
 fn github(maps: serde_json::Value) -> String {
+    github_v2(maps, json!({}))
+}
+
+/// A public GitHub repository whose release carries only the format 1 bundle.
+fn github_v1_only(maps: serde_json::Value) -> String {
     use sha2::{Digest, Sha256};
     let data = serde_json::to_vec(&json!({"schema_version":1,"maps":maps})).unwrap();
     let sha256 = hex::encode(Sha256::digest(&data));
@@ -124,7 +129,7 @@ fn github(maps: serde_json::Value) -> String {
 #[test]
 fn modbus_maps_are_checked_imported_and_kept_across_restarts() {
     let map = |name: &str, registers: &str| json!({"name":name,"firm":"Contrel","model":name,"status":"executable",
-        "modbus":{"function":3,"registers":registers}});
+        "reads":[{"function":3,"registers":registers}]});
     let base = github(json!([map("contrel-emm", "4096:78 4240:4"), map("contrel-prova", "0:10")]));
     let folder = tempfile::tempdir().unwrap();
     let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base), ("FIELDBUS_RELEASES_REPOSITORY", &base)]);
@@ -132,7 +137,7 @@ fn modbus_maps_are_checked_imported_and_kept_across_restarts() {
     assert_eq!((status["active"]["source"].as_str(), status["repository"].as_str()), (Some("embedded"), Some("somotechsrl/Modbus-Maps")));
     // New versions: the program release and maps different from the active ones (embedded here).
     let (_, updates) = server.api("/api/updates", None);
-    assert_eq!((updates["app"].as_str(), updates["maps"].as_str()), (Some("2026.12.16"), Some("v2026.12.16")), "{updates}");
+    assert_eq!((updates["app"].as_str(), updates["maps"].as_str()), (Some("2026.12.17"), Some("v2026.12.17")), "{updates}");
 
     let (code, check) = server.api("/api/maps/check", Some(json!({})));
     assert_eq!(code, 200, "{check}");
@@ -154,7 +159,7 @@ fn modbus_maps_are_checked_imported_and_kept_across_restarts() {
 
     let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base), ("FIELDBUS_RELEASES_REPOSITORY", "http://127.0.0.1:9")]);
     let (_, status) = server.api("/api/maps", None);
-    assert_eq!((status["active"]["source"].as_str(), status["active"]["tag"].as_str()), (Some("github"), Some("v2026.12.16")));
+    assert_eq!((status["active"]["source"].as_str(), status["active"]["tag"].as_str()), (Some("github"), Some("v2026.12.17")));
     let (code, updates) = server.api("/api/updates", None);
     assert_eq!((code, &updates["app"], &updates["maps"]), (200, &json!(null), &json!(null)), "imported maps are current, offline is silent");
     assert_eq!(server.api("/api/profile?id=1", None).1["registers"], "0:10");
@@ -165,12 +170,24 @@ fn modbus_maps_are_checked_imported_and_kept_across_restarts() {
 }
 
 #[test]
+fn releases_without_format_two_are_refused() {
+    let base = github_v1_only(json!([{"name":"contrel-emm","firm":"Contrel","model":"EMM","status":"executable",
+        "modbus":{"function":3,"registers":"4096:2"}}]));
+    let folder = tempfile::tempdir().unwrap();
+    let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base)]);
+    let (code, check) = server.api("/api/maps/check", Some(json!({})));
+    assert_ne!(code, 200, "{check}");
+    assert!(check["error"].as_str().unwrap_or_default().contains("formato 2"), "{check}");
+    assert_eq!(server.api("/api/maps", None).1["active"]["source"], "embedded");
+}
+
+#[test]
 fn quick_check_reads_the_linked_map() {
     let full = json!({"name":"acme-full","firm":"Acme","model":"M","status":"active","check":"acme-full-check",
-        "modbus":{"function":3,"registers":"0:40"}});
-    let quick = json!({"name":"acme-full-check","firm":"Acme","model":"M (verifica)","status":"active",
-        "modbus":{"function":4,"registers":"100:2","decoder":{"kind":"meter","fields":[
-            {"name":"power","regs":[100,101],"type":"ulong","factor":1,"unit":"W"}]}}});
+        "reads":[{"function":3,"registers":"0:40"}]});
+    let quick = json!({"name":"acme-full-check","firm":"Acme","model":"M (verifica)","status":"active","role":"check",
+        "reads":[{"function":4,"registers":"100:2"}],"decoder":{"kind":"meter","fields":[
+            {"name":"power","regs":[100,101],"type":"ulong","factor":1,"unit":"W"}]}});
     let base = github(json!([full, quick]));
     let folder = tempfile::tempdir().unwrap();
     let server = Server::start_in(folder.path(), &[("FIELDBUS_MAPS_REPOSITORY", &base)]);
@@ -228,6 +245,7 @@ fn github_v2(maps: serde_json::Value, english: serde_json::Value) -> String {
         {"name":"fields_en.json","browser_download_url":format!("{base}/assets/3")}]})).unwrap();
     thread::spawn(move || {
         for request in server.incoming_requests() {
+            assert!(!request.headers().iter().any(|header| header.field.equiv("Authorization")), "no credentials are sent");
             let body = match request.url() {
                 "/releases/latest" => Some(release.clone()),
                 "/assets/1" => Some(manifest.clone()),

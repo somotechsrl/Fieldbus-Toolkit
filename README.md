@@ -109,10 +109,11 @@ Modbus» in Configurazione mostra la fonte attiva e, su richiesta, confronta le
 mappe installate con l'ultima release del repository **pubblico**
 `somotechsrl/Modbus-Maps` (nuove, modificate, rimosse, alias), poi le
 importa.
-Nessuna credenziale: le release si scaricano anonimamente. Si usa il
-**formato 2** (`manifest-v2.json`, `catalog-v2.json` e, se allineato, il
-vocabolario inglese `fields_en.json`); se una release non lo pubblica, il
-formato 1 (`manifest.json`, `catalog.json`).
+Nessuna credenziale: le release si scaricano anonimamente. Si usa **solo il
+formato 2** (`manifest-v2.json`, `catalog-v2.json` e, se allineato, il
+vocabolario inglese `fields_en.json`): gli asset del formato 1
+(`manifest.json`, `catalog.json`) sono ignorati e una release che non
+pubblica il formato 2 viene rifiutata.
 - **Formato 2**: ogni mappa ha `reads` (una lettura per funzione 1–4),
   `decoder` (ogni campo con la funzione della propria lettura) e `writes`.
   Il test legge in sequenza tutte le letture della mappa sulla stessa

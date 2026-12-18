@@ -6,6 +6,25 @@ per progetto». Voci più recenti in alto, in forma estesa; nessun segreto.
 
 ## Voci
 
+### 2026-12-18 — Solo mappe Modbus-Maps in formato 2
+
+Su richiesta dell’utente («modifica in modo che usi solo le mappe v2») il
+Toolkit non ripiega più sul formato 1 delle release Modbus-Maps. In
+`src/catalog.rs` `fetch` scarica soltanto `manifest-v2.json` e
+`catalog-v2.json` (più `fields_en.json` se presente) e rifiuta una release
+che non li pubblica («Release senza mappe in formato 2»); `verify` accetta
+solo manifest e pacchetti con `schema_version` 2; `normalize` non ha più il
+ramo del formato 1 e il bersaglio di ogni `check` deve sempre avere
+`role: "check"`. Il catalogo incorporato (copia del catalogo NoWireOS-U,
+sezione `modbus`) resta il ripiego interno ed è invariato: non è un pacchetto
+Modbus-Maps. Test unitari e di integrazione convertiti al formato 2; nuovi
+test `format_one_bundles_are_refused` e `releases_without_format_two_are_refused`.
+Messaggi aggiunti a `i18n/it.json` ed `en.json`; README e
+`docs/progetto-modbus-maps.md` aggiornati. `cargo test --locked --offline
+--workspace` nel container superato (40 + 14 + 7 + 11). Nessuna release, né
+installazione, né verifica grafica: l’interfaccia non cambia. Cartella non
+versionata `proposals/` lasciata intatta.
+
 ### 2026-12-16 — Pubblicazione della 0.1.14 su GitHub
 
 Su richiesta dell’utente («aggiorna i packages su GitHub») la 0.1.14 è stata

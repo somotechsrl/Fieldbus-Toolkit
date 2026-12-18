@@ -2,13 +2,13 @@
 //! runtime with a Modbus map bundle from the releases of the public GitHub
 //! repository Modbus-Maps, downloaded without credentials.
 //!
-//! A release carries two bundles of the same maps, each with its manifest
-//! `{schema_version, version, sha256, size, map_count}`: format 2
-//! (`manifest-v2.json`, `catalog-v2.json`: `reads`, `decoder`, `writes` and the
-//! common field `vocabulary`) and format 1 (`manifest.json`, `catalog.json`: one
-//! read in `modbus`).  Format 2 is preferred, format 1 is the fallback.  Both are
-//! turned by [`normalize`] into one internal form, also used for the embedded
-//! drivers: `modbus.reads` lists every read (one per function) and `modbus.function`,
+//! Only format 2 is used: `manifest-v2.json` (`{schema_version, version, sha256,
+//! size, map_count}`) and `catalog-v2.json` (`reads`, `decoder`, `writes` and the
+//! common field `vocabulary`), with the optional English vocabulary
+//! `fields_en.json`.  The format 1 assets a release may still carry
+//! (`manifest.json`, `catalog.json`) are ignored, and a release without format 2
+//! is refused.  Maps are turned by [`normalize`] into one internal form, also used
+//! for the embedded drivers: `modbus.reads` lists every read (one per function) and `modbus.function`,
 //! `modbus.registers`, `modbus.extent` repeat the first one for the form.  Writes are
 //! validated and dropped: the Toolkit only reads.
 //!
@@ -68,7 +68,7 @@ pub fn extension(item: &Value) -> bool {
     !item["modbus"]["decoder"]["layout"].is_null() || !item["decoder"]["layout"].is_null()
 }
 
-/// Internal form of a single-read map (format 1, embedded): `modbus.reads` added.
+/// Internal form of a single-read embedded driver (`modbus` section): `modbus.reads` added.
 fn with_reads(mut item: Value) -> Value {
     let modbus = &item["modbus"];
     let mut read = json!({"function":modbus["function"],"registers":modbus["registers"],"extent":modbus["extent"]});
@@ -77,13 +77,9 @@ fn with_reads(mut item: Value) -> Value {
     item
 }
 
-/// Internal form of a map: from format 2 (`reads`, `decoder`, `writes` at the top
-/// level) or format 1 (`modbus`).  Returns the map and its number of writes, dropped.
-pub fn normalize(map: &Value, schema: u64, name: &str) -> Result<(Value, usize)> {
-    if schema == 1 {
-        known(&map["modbus"], &["function", "registers", "source", "extent", "decoder"], name)?;
-        return Ok((with_reads(map.clone()), 0));
-    }
+/// Internal form of a format 2 map (`reads`, `decoder`, `writes` at the top level).
+/// Returns the map and its number of writes, dropped.
+pub fn normalize(map: &Value, name: &str) -> Result<(Value, usize)> {
     known(map, &["name", "directory", "family", "firm", "model", "description", "status", "role", "check", "aliases",
         "source", "reads", "decoder", "writes"], name)?;
     let reads = map["reads"].as_array().filter(|reads| !reads.is_empty() && reads.len() <= 4)
@@ -353,16 +349,16 @@ fn vocabulary(source: &Value, translation: Option<&Value>) -> Result<Vec<Value>>
 }
 
 /// Check a bundle against its manifest and the engine; extensions are left out.
-/// `translation` is the optional second language of the format 2 vocabulary.
+/// `translation` is the optional second language of the vocabulary.
 pub fn verify(manifest: &Value, data: &[u8], translation: Option<&[u8]>) -> Result<Verified> {
-    let schema = manifest["schema_version"].as_u64().filter(|schema| matches!(schema, 1 | 2)).context("Versione del manifest non supportata")?;
+    ensure!(manifest["schema_version"].as_u64() == Some(2), "Versione del manifest non supportata: serve il formato 2");
     let sha256 = hex::encode(Sha256::digest(data));
     ensure!(manifest["size"].as_u64() == Some(data.len() as u64), "Dimensione del pacchetto mappe diversa dal manifest");
     ensure!(manifest["sha256"].as_str() == Some(&sha256), "SHA-256 del pacchetto mappe diverso dal manifest");
     let version = text(&manifest["version"], 64).context("Versione del pacchetto mappe non valida")?;
     ensure!(sha256.starts_with(version) && version.len() >= 12, "Versione del pacchetto mappe non corrispondente allo SHA-256");
     let bundle: Value = serde_json::from_slice(data).context("Pacchetto mappe non leggibile")?;
-    ensure!(bundle["schema_version"].as_u64() == Some(schema), "Versione del pacchetto mappe non supportata");
+    ensure!(bundle["schema_version"].as_u64() == Some(2), "Versione del pacchetto mappe non supportata");
     let all = bundle["maps"].as_array().context("Pacchetto mappe senza mappe")?;
     ensure!(manifest["map_count"].as_u64() == Some(all.len() as u64), "Numero di mappe diverso dal manifest");
     let (mut maps, mut extensions, mut compatibility, mut names, mut writes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), 0);
@@ -386,7 +382,7 @@ pub fn verify(manifest: &Value, data: &[u8], translation: Option<&[u8]>) -> Resu
             extensions.push(map);
             continue;
         }
-        let (entry, dropped) = normalize(map, schema, name)?;
+        let (entry, dropped) = normalize(map, name)?;
         check_map(&entry, name)?;
         writes += dropped;
         maps.push(entry);
@@ -410,8 +406,8 @@ pub fn verify(manifest: &Value, data: &[u8], translation: Option<&[u8]>) -> Resu
             target = map["name"].as_str().unwrap_or_default());
     }
     let extensions = extensions.iter().filter_map(|map| map["name"].as_str().map(str::to_owned)).collect();
-    // Quick-check links name another map of the same bundle, without chains; in
-    // format 2 the target carries role "check" and a map with a role has no link.
+    // Quick-check links name another map of the same bundle, without chains;
+    // the target carries role "check" and a map with a role has no link.
     for map in &maps {
         let name = map["name"].as_str().unwrap_or_default();
         if map["check"].is_null() {
@@ -419,15 +415,11 @@ pub fn verify(manifest: &Value, data: &[u8], translation: Option<&[u8]>) -> Resu
         }
         ensure!(map["role"].is_null(), "Mappa {name}: una mappa di check rapido non ha a sua volta un check");
         let target = text(&map["check"], 64).and_then(|check| maps.iter().find(|item| item["name"] == check && item["name"] != map["name"]));
-        ensure!(target.is_some_and(|target| target["check"].is_null() && (schema == 1 || target["role"] == "check")),
+        ensure!(target.is_some_and(|target| target["check"].is_null() && target["role"] == "check"),
             "Mappa {name}: mappa di check rapido non valida");
     }
-    let vocabulary = if schema == 2 {
-        let translation = translation.and_then(|data| serde_json::from_slice::<Value>(data).ok());
-        vocabulary(&bundle["vocabulary"], translation.as_ref())?
-    } else {
-        Vec::new()
-    };
+    let translation = translation.and_then(|data| serde_json::from_slice::<Value>(data).ok());
+    let vocabulary = vocabulary(&bundle["vocabulary"], translation.as_ref())?;
     Ok(Verified { version: version.to_string(), sha256, maps, extensions, vocabulary, writes })
 }
 
@@ -476,14 +468,11 @@ pub fn fetch() -> Result<Bundle> {
         Ok(data)
     };
     let present = |name: &str| release["assets"].as_array().into_iter().flatten().any(|asset| asset["name"] == name);
-    // Format 2 when published, with the optional English vocabulary; otherwise format 1.
-    let (manifest, catalog, translation) = if present("manifest-v2.json") && present("catalog-v2.json") {
-        ("manifest-v2.json", "catalog-v2.json", present("fields_en.json").then(|| asset("fields_en.json")).transpose()?)
-    } else {
-        ("manifest.json", "catalog.json", None)
-    };
-    let manifest: Value = serde_json::from_slice(&asset(manifest)?).context("Manifest non leggibile")?;
-    let verified = verify(&manifest, &asset(catalog)?, translation.as_deref())?;
+    // Format 2 only, with the optional English vocabulary; format 1 assets are ignored.
+    ensure!(present("manifest-v2.json") && present("catalog-v2.json"), "Release senza mappe in formato 2");
+    let translation = present("fields_en.json").then(|| asset("fields_en.json")).transpose()?;
+    let manifest: Value = serde_json::from_slice(&asset("manifest-v2.json")?).context("Manifest non leggibile")?;
+    let verified = verify(&manifest, &asset("catalog-v2.json")?, translation.as_deref())?;
     Ok(Bundle { verified, tag: release_text(&release, "tag_name").into(), url: release_text(&release, "html_url").into(),
         published_at: text(&release["published_at"], 40).unwrap_or_default().into() })
 }
@@ -493,15 +482,31 @@ pub mod tests {
     use super::*;
 
     pub fn bundle(maps: Vec<Value>) -> (Value, Vec<u8>) {
-        let data = serde_json::to_vec(&json!({"schema_version":1,"maps":maps})).unwrap();
-        let sha256 = hex::encode(Sha256::digest(&data));
-        (json!({"schema_version":1,"version":&sha256[..16],"sha256":sha256,"size":data.len(),"map_count":maps.len()}), data)
+        bundle_v2_maps(&maps)
     }
 
+    /// A format 2 map with one read.
     pub fn map(name: &str, registers: &str) -> Value {
         json!({"name":name,"directory":format!("contrel/{name}"),"family":"contrel","firm":"Contrel","model":name.to_uppercase(),
-            "description":"Prova","status":"executable","modbus":{"function":3,"registers":registers,
-            "decoder":{"kind":"meter","fields":[{"name":"v","regs":[4096,4097],"output":"Uac","type":"ulong","factor":0.001,"unit":"V"}]}}})
+            "description":"Prova","status":"executable","reads":[{"function":3,"registers":registers}],
+            "decoder":{"kind":"meter","fields":[{"name":"v","regs":[4096,4097],"output":"Uac","type":"ulong","factor":0.001,"unit":"V"}]}})
+    }
+
+    /// The internal form of a format 2 map.
+    fn internal(map: &Value) -> Value {
+        normalize(map, map["name"].as_str().unwrap()).unwrap().0
+    }
+
+    #[test]
+    fn format_one_bundles_are_refused() {
+        let item = json!({"name":"contrel-emm","firm":"Contrel","model":"EMM","modbus":{"function":3,"registers":"4096:2"}});
+        let data = serde_json::to_vec(&json!({"schema_version":1,"maps":[item]})).unwrap();
+        let sha256 = hex::encode(Sha256::digest(&data));
+        let manifest = json!({"schema_version":1,"version":&sha256[..16],"sha256":sha256,"size":data.len(),"map_count":1});
+        assert!(verify(&manifest, &data, None).unwrap_err().to_string().contains("formato 2"));
+        // A format 1 map inside a format 2 bundle is refused too.
+        let (manifest, data) = bundle_v2_maps(&[item]);
+        assert!(verify(&manifest, &data, None).is_err());
     }
 
     /// A format 2 bundle: one map with two reads, a write and a two-term vocabulary,
@@ -617,16 +622,16 @@ pub mod tests {
         wrong["sha256"] = json!("0".repeat(64));
         assert!(verify(&wrong, &data, None).is_err());
         let mut unknown = map("x", "1");
-        unknown["modbus"]["word_order"] = json!("big");
+        unknown["word_order"] = json!("big");
         for bad in [map("Bad Name", "1"), map("x", "0:0"), unknown,
-            json!({"name":"x","firm":"F","model":"M","modbus":{"function":6,"registers":"1"}})] {
+            json!({"name":"x","firm":"F","model":"M","reads":[{"function":6,"registers":"1"}]})] {
             let (manifest, data) = bundle(vec![bad.clone()]);
             assert!(verify(&manifest, &data, None).is_err(), "{bad}");
         }
         let (manifest, data) = bundle(vec![map("a", "1"), map("a", "2")]);
         assert!(verify(&manifest, &data, None).unwrap_err().to_string().contains("duplicata"));
         let mut layout = map("higeco-gwc", "0:2000");
-        layout["modbus"]["decoder"] = json!({"layout":{"type":"higeco-gwc"}});
+        layout["decoder"] = json!({"layout":{"type":"higeco-gwc"}});
         let (manifest, data) = bundle(vec![layout, map("b", "1")]);
         let verified = verify(&manifest, &data, None).unwrap();
         let (_, _, maps, extensions) = (verified.version, verified.sha256, verified.maps, verified.extensions);
@@ -636,16 +641,17 @@ pub mod tests {
     #[test]
     fn quick_check_links_stay_inside_the_bundle() {
         let linked = |check: &str| { let mut full = map("contrel-emm", "4096:2"); full["check"] = json!(check); full };
-        let (manifest, data) = bundle(vec![linked("contrel-emm-check"), map("contrel-emm-check", "4096:2")]);
+        let quick = || { let mut quick = map("contrel-emm-check", "4096:2"); quick["role"] = json!("check"); quick };
+        let (manifest, data) = bundle(vec![linked("contrel-emm-check"), quick()]);
         let verified = verify(&manifest, &data, None).unwrap();
         let (_, _, maps, _) = (verified.version, verified.sha256, verified.maps, verified.extensions);
         let catalog = merge(&maps, &[], json!({}), Vec::new());
         let emm = catalog.drivers.iter().find(|item| item["name"] == "contrel-emm").unwrap();
         assert_eq!(emm["check"], "contrel-emm-check");
-        let mut chained = map("contrel-emm-check", "4096:2");
+        let mut chained = quick();
         chained["check"] = json!("contrel-emm");
         for maps in [vec![linked("missing")], vec![linked("contrel-emm")], vec![linked("contrel-emm-check"), chained],
-                     vec![linked("Bad Name"), map("contrel-emm-check", "4096:2")]] {
+                     vec![linked("Bad Name"), quick()]] {
             let (manifest, data) = bundle(maps.clone());
             assert!(verify(&manifest, &data, None).is_err(), "{maps:?}");
         }
@@ -667,7 +673,7 @@ pub mod tests {
         let (manifest, data) = bundle(vec![compatibility("contrel-ema"), canonical.clone(), compatibility("eteco-ema")]);
         let verified = verify(&manifest, &data, None).unwrap();
         let (_, _, remote, _) = (verified.version, verified.sha256, verified.maps, verified.extensions);
-        assert_eq!(remote, [with_reads(canonical.clone())], "one map, one definition");
+        assert_eq!(remote, [internal(&canonical)], "one map, one definition");
         // Embedded maps that became aliases are neither duplicated nor orphaned, even if configured.
         let catalog = merge(&remote, &["contrel-ema".into()], json!({}), Vec::new());
         assert!(!catalog.drivers.iter().any(|item| item["name"] == "contrel-ema" || item["name"] == "eteco-ema"));
@@ -680,7 +686,7 @@ pub mod tests {
         assert_eq!((row["change"].as_str(), row["target"].as_str()), (Some("alias"), Some("contrel-ema-n")));
         assert!(compare(&maps(&catalog), &remote).is_empty());
         let mut different = compatibility("contrel-ema");
-        different["modbus"]["registers"] = json!("4096:4");
+        different["reads"][0]["registers"] = json!("4096:4");
         let mut repeated = canonical.clone();
         repeated["aliases"] = json!(["contrel-ema", "contrel-ema"]);
         let mut own = canonical.clone();
@@ -700,7 +706,7 @@ pub mod tests {
     #[test]
     fn remote_maps_are_merged_as_on_the_dataloggers() {
         let embedded_maps = maps(&embedded()).len();
-        let remote = vec![map("contrel-emm", "4096:78"), map("contrel-new", "100:2")];
+        let remote = vec![internal(&map("contrel-emm", "4096:78")), internal(&map("contrel-new", "100:2"))];
         let catalog = merge(&remote, &["contrel-ctt4".into()], json!({}), Vec::new());
         let emm = catalog.drivers.iter().find(|item| item["name"] == "contrel-emm").unwrap();
         assert_eq!(emm["modbus"]["registers"], "4096:78");
