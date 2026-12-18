@@ -15,8 +15,9 @@ superati, manuali IT/EN, DEB, ZIP, MSI); controlli nel container `deb_check`,
 0.1.14, tutti superati (la prima esecuzione di `msi_check` era senza la
 variabile di aggiornamento ed è stata ripetuta). DEB installato sulla
 workstation con apt: `dpkg -V` integro, self-test OK. L’istanza 0.1.14 già
-aperta (PID 3635638) non è stata chiusa: continua con il vecchio binario fino
-al riavvio. Windows: nella VM Incus `windows11` (accesa; `windows10` spenta e
+aperta (PID 3635638), senza test in corso, è stata poi chiusa con SIGTERM su
+richiesta dell’utente e il programma riaperto dal collegamento del menu:
+0.1.15 attiva (PID 3795333). Windows: nella VM Incus `windows11` (accesa; `windows10` spenta e
 non toccata) l’MSI è stato copiato tramite QEMU Guest Agent in
 `C:\Windows\Temp` (SHA-256 identico) e installato con `msiexec /qn`, uscita 0,
 sopra la 0.1.2 presente: registrata 0.1.15, self-test OK, collegamenti in menu
