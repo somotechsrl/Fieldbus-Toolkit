@@ -6,6 +6,19 @@ per progetto». Voci più recenti in alto, in forma estesa; nessun segreto.
 
 ## Voci
 
+### 2026-12-18 — Installazione della 0.1.15 su windows10
+
+Su richiesta dell’utente («installalo anche su windows10»). La VM Incus
+`windows10`, spenta, è stata avviata (Guest Agent pronto in circa 10 s) e
+lasciata accesa. Presente la 0.1.4, non in esecuzione. MSI 0.1.15 copiato
+tramite QEMU Guest Agent in `C:\Windows\Temp` (SHA-256 identico) e installato
+con `msiexec /qn`, uscita 0: registrata soltanto la 0.1.15, self-test OK,
+collegamenti in menu Start e desktop pubblico, cartella di installazione con i
+soli 17 file della 0.1.15 (nessun residuo della 0.1.4, aggiornamento da
+questa versione mai provato prima). MSI temporaneo rimosso, log
+`C:\Windows\Temp\fieldbus-toolkit-0.1.15-install.log` conservato. Nessuna
+tastiera inviata alla console.
+
 ### 2026-12-18 — Release 0.1.15, installazione e pubblicazione
 
 Su richiesta dell’utente («fai la release e installala», «anche su windows»,
