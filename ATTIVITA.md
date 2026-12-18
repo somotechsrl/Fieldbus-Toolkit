@@ -6,6 +6,22 @@ per progetto». Voci più recenti in alto, in forma estesa; nessun segreto.
 
 ## Voci
 
+### 2026-12-18 — Repository dei pacchetti rinominato in Fieldbus-Toolkit-Releases
+
+Su richiesta dell’utente il repository pubblico dei pacchetti
+`somotechsrl/Fieldbus-Tookit` è stato rinominato su GitHub in
+`somotechsrl/Fieldbus-Toolkit-Releases` (`gh repo rename`). Il vecchio
+indirizzo API risponde con 301 verso il nuovo, quindi le versioni già
+installate (fino alla 0.1.15) continuano a vedere gli aggiornamenti. Aggiornati
+`src/updates.rs` (costante `RELEASES`) e `README.md`; le voci storiche di questo
+registro conservano il vecchio nome. Nel repository sorgenti
+`somotechsrl/Fieldbus-Toolkit` il campo Website punta ora a
+`https://github.com/somotechsrl/Fieldbus-Toolkit-Releases/releases/latest`.
+`cargo test --locked --offline --workspace` nel container
+`packaging/Dockerfile.rust` (immagine ricostruita): 73 test superati. Nessuna
+nuova release: il nuovo indirizzo entrerà nel programma con la prossima.
+Nessun push.
+
 ### 2026-12-18 — Installazione della 0.1.15 su windows10
 
 Su richiesta dell’utente («installalo anche su windows10»). La VM Incus
