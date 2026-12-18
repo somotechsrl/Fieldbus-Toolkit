@@ -186,3 +186,18 @@ reale: migrazione 5 → 6, verifica e import da GitHub riusciti, nessuna
 violazione di chiave esterna. Nessuna modifica all'interfaccia. Prima della
 pubblicazione superati anche `windows_check`, `msi_check` (aggiornamento dalla
 0.1.13) e `deb_usb_check`. Modbus-Maps è solo letto.
+
+## Release 0.1.15 — 18 dicembre 2026
+
+Solo mappe Modbus-Maps in formato 2: nessun ripiego sul formato 1 nelle
+importazioni e pacchetto formato 2 `v2026.12.16.17` (121 mappe, vocabolario
+IT/EN) incorporato nel programma in `vendor/modbus-maps`, verificato come
+un'importazione. Il catalogo NoWireOS-U fornisce solo driver generico,
+protocolli proprietari e attributi di motore. Corretto il filtro Azienda che
+mostrava aziende con le sole mappe di check rapido (elenco driver vuoto).
+Build con `tools/release.py` (73 test, manuali IT/EN, DEB, ZIP, MSI);
+`deb_check`, `deb_usb_check`, `windows_check`, `msi_check` con aggiornamento
+dalla 0.1.14 superati; `browser_check` a 1440 e 390 px superato. Installata
+sulla workstation (DEB, `dpkg -V` integro, self-test OK) e nella VM Incus
+`windows11` (MSI silenzioso da 0.1.2, self-test, menu Start e desktop
+pubblico). Modbus-Maps è solo letto.

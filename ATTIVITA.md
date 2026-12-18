@@ -6,6 +6,27 @@ per progetto». Voci più recenti in alto, in forma estesa; nessun segreto.
 
 ## Voci
 
+### 2026-12-18 — Release 0.1.15, installazione e pubblicazione
+
+Su richiesta dell’utente («fai la release e installala», «anche su windows»,
+«poi fai il deploy su github»). Release 0.1.15 con `tools/release.py` (73 test
+superati, manuali IT/EN, DEB, ZIP, MSI); controlli nel container `deb_check`,
+`deb_usb_check`, `windows_check` e `msi_check` con `MSI_TEST_UPGRADE=1` dalla
+0.1.14, tutti superati (la prima esecuzione di `msi_check` era senza la
+variabile di aggiornamento ed è stata ripetuta). DEB installato sulla
+workstation con apt: `dpkg -V` integro, self-test OK. L’istanza 0.1.14 già
+aperta (PID 3635638) non è stata chiusa: continua con il vecchio binario fino
+al riavvio. Windows: nella VM Incus `windows11` (accesa; `windows10` spenta e
+non toccata) l’MSI è stato copiato tramite QEMU Guest Agent in
+`C:\Windows\Temp` (SHA-256 identico) e installato con `msiexec /qn`, uscita 0,
+sopra la 0.1.2 presente: registrata 0.1.15, self-test OK, collegamenti in menu
+Start e desktop pubblico; MSI temporaneo rimosso, log
+`C:\Windows\Temp\fieldbus-toolkit-0.1.15-install.log` conservato. Nessuna
+tastiera inviata alla console. Pubblicazione: release `v0.1.15` sul
+repository pubblico dei pacchetti somotechsrl/Fieldbus-Tookit (DEB, MSI, ZIP,
+manuali, SHA256SUMS) e push di `main` e del tag annotato `v0.1.15` su
+somotechsrl/Fieldbus-Toolkit.
+
 ### 2026-12-18 — Pacchetto Modbus-Maps formato 2 incorporato nel programma
 
 Su richiesta dell’utente («incorpora un pacchetto v2 di Modbus-Maps nel
