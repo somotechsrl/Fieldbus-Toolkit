@@ -7,8 +7,8 @@ si apre nel browser predefinito e comunica soltanto con il processo locale su
 
 ## Installazione
 
-Pacchetti pubblici: https://github.com/somotechsrl/Fieldbus-Toolkit-Releases/releases/latest.
-La repository pubblica ospita istruzioni e pacchetti, senza il checkout sorgente.
+Pacchetti pubblici: https://github.com/somotechsrl/Fieldbus-Toolkit/releases/latest.
+Sorgenti e pacchetti sono nella stessa repository pubblica.
 
 - Debian 12+ e Ubuntu 24.04+ amd64: installare il `.deb`, quindi aprire
   **Fieldbus Toolkit** dal menu applicazioni. Il pacchetto assegna automaticamente
@@ -151,7 +151,7 @@ pubblica il formato 2 viene rifiutata.
   «Alias» con la mappa che le sostituisce.
 - **Nuove versioni**: all'apertura dell'interfaccia e poi ogni ora il
   programma fa una richiesta anonima a ciascun repository pubblico (release del programma
-  `somotechsrl/Fieldbus-Toolkit-Releases` e `somotechsrl/Modbus-Maps`) e, se c'è una
+  `somotechsrl/Fieldbus-Toolkit` e `somotechsrl/Modbus-Maps`) e, se c'è una
   versione più recente o una release di mappe diversa da quella attiva, lo
   segnala nella barra di stato. Ogni avviso compare una sola volta e mai
   durante un test in corso. Nulla viene scaricato o installato: il
