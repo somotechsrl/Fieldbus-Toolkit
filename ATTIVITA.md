@@ -6,6 +6,30 @@ per progetto». Voci più recenti in alto, in forma estesa; nessun segreto.
 
 ## Voci
 
+### 2026-12-18 — Sorgenti pubblici, release spostate, repository Releases eliminato
+
+Su richiesta dell’utente («elimina *Releases e rendi Fieldbus-Kit pubblico»,
+poi scelta «sposta poi elimina» e conferma che il repository da rendere
+pubblico è `somotechsrl/Fieldbus-Toolkit`, non FX-Kit). Prima del cambio di
+visibilità la cronologia (38 commit) è stata controllata per password,
+chiavi, token e indirizzi interni: nulla trovato. `somotechsrl/Fieldbus-Toolkit`
+è ora PUBBLICO. Le 14 release (0.1.0–0.1.15, 72 file) sono state scaricate da
+`Fieldbus-Toolkit-Releases`, verificate per dimensione (la vecchia repository
+non forniva SHA-256; un file della 0.1.5 è stato riscaricato dopo un errore di
+rete) e ricreate con titoli e note originali nel repository dei sorgenti.
+Nuovi tag: `v0.1.12` (2989bb6), `v0.1.13` (c5b7484); `v0.1.0`, `v0.1.1`,
+`v0.1.2`, `v0.1.4`, `v0.1.5` puntano allo snapshot iniziale 5050eb8, perché i
+loro sorgenti precedono questa cronologia (indicato nelle note). Verifica
+anonima: tutti i 72 file con SHA-256 identico alle copie scaricate, `latest` =
+v0.1.15, download del DEB senza login HTTP 200. Poi `Fieldbus-Toolkit-Releases`
+è stato ELIMINATO (irreversibile). `src/updates.rs` e `README.md` puntano ora a
+`somotechsrl/Fieldbus-Toolkit`; Website e descrizione del repository
+aggiornati. 73 test superati nel container. Push di `main` e dei tag eseguito.
+Conseguenza aperta: le copie già installate (≤ 0.1.15) interrogano ancora il
+vecchio indirizzo, ora inesistente, e non segnaleranno nuove versioni finché
+non si installa la prossima release (fallimento silenzioso previsto dal
+codice). Copia locale delle release in uno scratchpad temporaneo della sessione.
+
 ### 2026-12-18 — Repository dei pacchetti rinominato in Fieldbus-Toolkit-Releases
 
 Su richiesta dell’utente il repository pubblico dei pacchetti
