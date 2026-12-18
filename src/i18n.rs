@@ -257,7 +257,7 @@ mod tests {
     /// Literal texts of the Rust sources that are not messages for the operator.
     const NOT_MESSAGES: &[&str] = &[
         "sierra wireless", "{product} {manufacturer}", "{}; charset=utf-8", "HTTP header", "READY {url}",
-        "catalogo incluso", "stdout del worker", "stderr del worker", "permission denied", "errno 13",
+        "catalogo incluso", "manifest incluso", "release inclusa", "mappe incluse", "stdout del worker", "stderr del worker", "permission denied", "errno 13",
         "access is denied", "accesso negato", "os error 5", "os error 13", "illegal data address",
         "Illegal data address", "FC{function} {address}",
     ];

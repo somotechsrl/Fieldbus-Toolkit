@@ -47,13 +47,11 @@ impl Store {
     pub fn activate(&self) -> Result<Arc<Catalog>> {
         let mut db = self.connect()?;
         let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let configured = transaction.prepare("SELECT DISTINCT d.name FROM profiles p JOIN drivers d ON d.id=p.driver_id")?
+            .query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
         let catalog = match active_maps(&transaction)? {
-            Some((info, maps, vocabulary)) => {
-                let mut query = transaction.prepare("SELECT DISTINCT d.name FROM profiles p JOIN drivers d ON d.id=p.driver_id")?;
-                let configured = query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
-                catalog::merge(&maps, &configured, info, vocabulary)
-            }
-            None => catalog::embedded(),
+            Some((info, maps, vocabulary)) => catalog::merge(&maps, &configured, info, vocabulary),
+            None => catalog::embedded_with(&configured),
         };
         sync_drivers(&transaction, &catalog)?;
         transaction.commit()?;

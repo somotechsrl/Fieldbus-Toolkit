@@ -1,6 +1,9 @@
-//! Driver catalog: the embedded copy of the shared catalog, optionally updated at
-//! runtime with a Modbus map bundle from the releases of the public GitHub
-//! repository Modbus-Maps, downloaded without credentials.
+//! Driver catalog: the Modbus maps of a format 2 bundle of the public GitHub
+//! repository Modbus-Maps (embedded in the program from a release, see
+//! `tools/refresh-modbus-maps.py`, or imported at runtime from the latest one,
+//! downloaded without credentials) on the drivers of the shared NoWireOS catalog,
+//! which supplies the generic configuration, the proprietary protocols and the
+//! engine attributes of known maps (e.g. the SunSpec protocol).
 //!
 //! Only format 2 is used: `manifest-v2.json` (`{schema_version, version, sha256,
 //! size, map_count}`) and `catalog-v2.json` (`reads`, `decoder`, `writes` and the
@@ -12,11 +15,11 @@
 //! `modbus.registers`, `modbus.extent` repeat the first one for the form.  Writes are
 //! validated and dropped: the Toolkit only reads.
 //!
-//! Maps are merged with the embedded drivers as the NoWireOS runtimes do: a remote
-//! map replaces the `modbus` section of the embedded driver with the same name,
-//! remote-only maps are added, embedded Modbus maps missing from the bundle are
-//! dropped unless a saved profile uses them.  Proprietary protocols always come from
-//! the embedded catalog.
+//! A bundle is merged with the known drivers (the shared catalog with the embedded
+//! bundle applied) as the NoWireOS runtimes do: a map replaces the `modbus` section
+//! of the driver with the same name, new maps are added, known Modbus maps missing
+//! from the bundle are dropped unless a saved profile uses them.  Proprietary
+//! protocols always come from the shared catalog.
 //!
 //! One map, one definition: former names of a map are its `aliases`.  Compatibility
 //! entries of an alias (`alias_of`, an identical copy) are verified and folded into
@@ -45,7 +48,9 @@ pub struct Catalog {
     pub vocabulary: Vec<Value>,
 }
 
-static EMBEDDED: LazyLock<Vec<Value>> = LazyLock::new(|| {
+/// Drivers of the shared catalog: generic configuration, proprietary protocols and
+/// the engine attributes of its Modbus maps.
+static SHARED: LazyLock<Vec<Value>> = LazyLock::new(|| {
     let source: Value = serde_json::from_str(include_str!("../fieldbus_toolkit/catalog.json"))
         .expect("catalogo incluso");
     let generic = json!({"name":"modbus-generic","firm":"Generico","model":"Registri / bit",
@@ -56,7 +61,57 @@ static EMBEDDED: LazyLock<Vec<Value>> = LazyLock::new(|| {
     }).map(|item| if modbus_map(item) { with_reads(item.clone()) } else { item.clone() })).collect()
 });
 
+/// The format 2 bundle embedded in the program, checked as an import.
+pub static BUNDLED: LazyLock<Bundle> = LazyLock::new(|| {
+    let manifest: Value = serde_json::from_slice(include_bytes!("../vendor/modbus-maps/manifest-v2.json")).expect("manifest incluso");
+    let release: Value = serde_json::from_slice(include_bytes!("../vendor/modbus-maps/release.json")).expect("release inclusa");
+    let verified = verify(&manifest, include_bytes!("../vendor/modbus-maps/catalog-v2.json"),
+        Some(include_bytes!("../vendor/modbus-maps/fields_en.json"))).expect("mappe incluse");
+    Bundle { verified, tag: release_text(&release, "tag").into(), url: release_text(&release, "html_url").into(),
+        published_at: text(&release["published_at"], 40).unwrap_or_default().into() }
+});
+
+/// Every known driver: the shared catalog with the embedded bundle applied, its
+/// maps missing from the bundle included (still used by saved profiles).
+static KNOWN: LazyLock<Vec<Value>> = LazyLock::new(|| {
+    let remote = &BUNDLED.verified.maps;
+    let mut drivers: Vec<Value> = SHARED.iter().map(|item| match remote.iter().find(|map| map["name"] == item["name"]) {
+        Some(map) if modbus_map(item) => apply(item, map),
+        _ => item.clone(),
+    }).collect();
+    drivers.extend(remote.iter().filter(|map| !SHARED.iter().any(|item| item["name"] == map["name"])).map(added));
+    drivers
+});
+
 static ACTIVE: LazyLock<RwLock<Arc<Catalog>>> = LazyLock::new(|| RwLock::new(Arc::new(embedded())));
+
+/// A known driver with the definition of a map (internal form).
+fn apply(item: &Value, map: &Value) -> Value {
+    let mut entry = item.clone();
+    for key in ["directory", "family", "firm", "model", "description"] {
+        if !map[key].is_null() {
+            entry[key] = map[key].clone();
+        }
+    }
+    let object = entry.as_object_mut().unwrap();
+    for key in ["role", "check", "aliases"] {
+        match &map[key] {
+            Value::Null => object.remove(key),
+            value => object.insert(key.into(), value.clone()),
+        };
+    }
+    entry["modbus"] = map["modbus"].clone();
+    entry
+}
+
+/// The driver of a map without a known driver.
+fn added(map: &Value) -> Value {
+    let mut entry = json!({"name":map["name"],"directory":map["directory"],"family":map["family"],
+        "firm":map["firm"],"model":map["model"],"description":map["description"],"role":map["role"],"check":map["check"],"aliases":map["aliases"],"protocol":"Modbus",
+        "kind":"modbus","executable":true,"modbus":map["modbus"]});
+    entry.as_object_mut().unwrap().retain(|_, value| !value.is_null());
+    entry
+}
 
 /// An executable Modbus map of the catalog (not the generic configuration).
 fn modbus_map(item: &Value) -> bool {
@@ -105,10 +160,16 @@ pub fn normalize(map: &Value, name: &str) -> Result<(Value, usize)> {
     Ok((entry, writes))
 }
 
+/// The embedded bundle; `configured` keeps the known maps used by saved profiles.
+pub fn embedded_with(configured: &[String]) -> Catalog {
+    let bundle = &*BUNDLED;
+    let info = json!({"source":"embedded","version":bundle.verified.version,"tag":bundle.tag,"url":bundle.url,
+        "published_at":bundle.published_at,"imported_at":null,"maps":bundle.verified.maps.len()});
+    merge(&bundle.verified.maps, configured, info, bundle.verified.vocabulary.clone())
+}
+
 pub fn embedded() -> Catalog {
-    let maps = EMBEDDED.iter().filter(|item| modbus_map(item)).count();
-    Catalog { drivers: EMBEDDED.clone(), vocabulary: Vec::new(),
-        info: json!({"source":"embedded","version":VERSION,"tag":null,"imported_at":null,"maps":maps}) }
+    embedded_with(&[])
 }
 
 /// Former names of a map.
@@ -130,32 +191,25 @@ pub fn install(catalog: Catalog) {
     *ACTIVE.write().unwrap_or_else(|poison| poison.into_inner()) = Arc::new(catalog);
 }
 
-/// Worker side: the embedded catalog with the driver entry resolved by the server.
+/// Worker side: the shared drivers with the driver entry resolved by the server.
 pub fn install_entry(entry: Value) {
-    let mut catalog = embedded();
+    let mut catalog = Catalog { drivers: SHARED.clone(), info: Value::Null, vocabulary: Vec::new() };
     catalog.drivers.retain(|item| item["name"] != entry["name"]);
     catalog.drivers.push(entry);
     install(catalog);
 }
 
-/// Embedded drivers with the remote maps (internal form) applied, see the module documentation.
+/// Known drivers with the maps of a bundle (internal form) applied, see the module documentation.
 pub fn merge(remote: &[Value], configured: &[String], info: Value, vocabulary: Vec<Value>) -> Catalog {
     let mut drivers = Vec::new();
-    for item in EMBEDDED.iter() {
+    for item in KNOWN.iter() {
         if !modbus_map(item) {
             drivers.push(item.clone());
             continue;
         }
         let name = item["name"].as_str().unwrap_or_default();
         if let Some(map) = remote.iter().find(|map| map["name"] == name) {
-            let mut entry = item.clone();
-            for key in ["directory", "family", "firm", "model", "description", "role", "check", "aliases"] {
-                if !map[key].is_null() {
-                    entry[key] = map[key].clone();
-                }
-            }
-            entry["modbus"] = map["modbus"].clone();
-            drivers.push(entry);
+            drivers.push(apply(item, map));
         } else if find(remote, name).is_some() {
             // A former name of a remote map: resolved to it, not kept as a duplicate.
         } else if configured.iter().any(|configured| configured == name) {
@@ -164,13 +218,7 @@ pub fn merge(remote: &[Value], configured: &[String], info: Value, vocabulary: V
             drivers.push(entry);
         }
     }
-    for map in remote.iter().filter(|map| !EMBEDDED.iter().any(|item| item["name"] == map["name"])) {
-        let mut entry = json!({"name":map["name"],"directory":map["directory"],"family":map["family"],
-            "firm":map["firm"],"model":map["model"],"description":map["description"],"role":map["role"],"check":map["check"],"aliases":map["aliases"],"protocol":"Modbus",
-            "kind":"modbus","executable":true,"modbus":map["modbus"]});
-        entry.as_object_mut().unwrap().retain(|_, value| !value.is_null());
-        drivers.push(entry);
-    }
+    drivers.extend(remote.iter().filter(|map| !KNOWN.iter().any(|item| item["name"] == map["name"])).map(added));
     Catalog { drivers, info, vocabulary }
 }
 
@@ -495,6 +543,31 @@ pub mod tests {
     /// The internal form of a format 2 map.
     fn internal(map: &Value) -> Value {
         normalize(map, map["name"].as_str().unwrap()).unwrap().0
+    }
+
+    #[test]
+    fn the_embedded_maps_are_the_bundled_format_two_release() {
+        let bundle = &*BUNDLED;
+        let release: Value = serde_json::from_slice(include_bytes!("../vendor/modbus-maps/release.json")).unwrap();
+        assert_eq!((bundle.tag.as_str(), bundle.verified.version.as_str()), (release["tag"].as_str().unwrap(), release["version"].as_str().unwrap()));
+        let catalog = embedded();
+        assert_eq!((catalog.info["source"].as_str(), catalog.info["tag"].as_str()), (Some("embedded"), Some(bundle.tag.as_str())));
+        assert!(!catalog.vocabulary.is_empty() && catalog.vocabulary.iter().any(|term| term["texts"].get("en").is_some()));
+        // Every Modbus map comes from the bundle; nothing else is offered.
+        assert!(compare(&maps(&catalog), &bundle.verified.maps).is_empty());
+        assert_eq!(maps(&catalog).len(), bundle.verified.maps.len());
+        // Engine attributes of the shared catalog stay with the bundled definition.
+        let sunspec = find(&catalog.drivers, "sma-sunspec").unwrap();
+        assert!(sunspec["protocol"].as_str().unwrap().starts_with("SunSpec"));
+        assert_eq!(sunspec["modbus"], find(&bundle.verified.maps, "sma-sunspec").unwrap()["modbus"]);
+        for name in ["modbus-generic", "aurora-proprietary"] {
+            assert!(find(&catalog.drivers, name).is_some(), "{name}");
+        }
+        // A shared map missing from the bundle stays only for saved profiles.
+        let old = SHARED.iter().filter(|item| modbus_map(item) && item["name"] != "modbus-generic")
+            .find(|item| find(&bundle.verified.maps, item["name"].as_str().unwrap()).is_none()).unwrap()["name"].as_str().unwrap().to_owned();
+        assert!(find(&catalog.drivers, &old).is_none());
+        assert_eq!(find(&embedded_with(&[old.clone()]).drivers, &old).unwrap()["status"], "orphaned");
     }
 
     #[test]

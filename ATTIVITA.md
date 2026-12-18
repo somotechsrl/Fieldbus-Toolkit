@@ -6,6 +6,38 @@ per progetto». Voci più recenti in alto, in forma estesa; nessun segreto.
 
 ## Voci
 
+### 2026-12-18 — Pacchetto Modbus-Maps formato 2 incorporato nel programma
+
+Su richiesta dell’utente («incorpora un pacchetto v2 di Modbus-Maps nel
+programma»), dopo la voce precedente. Nuovo `tools/refresh-modbus-maps.py`:
+scarica anonimamente da una release pubblica di somotechsrl/Modbus-Maps
+(l’ultima o `--tag`) `manifest-v2.json`, `catalog-v2.json` e `fields_en.json`,
+li controlla col manifest e li scrive in `vendor/modbus-maps` con
+`release.json` (tag, data, SHA-256). Incorporata la release v2026.12.16.17
+(versione ec6222e206ded95c, 122 voci, 121 mappe più l’estensione esclusa
+higeco-gwc). Modbus-Maps solo letto. In `src/catalog.rs` il pacchetto incluso
+è verificato come un’importazione (`BUNDLED`) e fornisce mappe e vocabolario
+del catalogo incorporato; il catalogo NoWireOS-U resta per driver generico,
+protocolli proprietari e attributi di motore (protocollo SunSpec di
+sma-sunspec). Le sue sei mappe Modbus assenti dal pacchetto (contrel-emm-pv,
+contrel-emu-8di, huawei-sunspec, sunguard-sensor, sunguard-stringbox,
+zucchetti-zcs-sunspec) restano solo per i profili salvati che le usano
+(«orphaned»), anche con le mappe incorporate. Ruolo, check e alias del
+pacchetto sostituiscono quelli precedenti invece di sommarsi. Il worker usa
+solo il catalogo condiviso più la voce risolta dal server. Interfaccia: fonte
+«Incorporate v2026.12.16.17» con versione del pacchetto. Corretto un difetto
+emerso nel controllo browser e già latente con le mappe importate: l’azienda
+«SunSpec», con la sola mappa di check rapido sunspec-common-check, compariva
+nel filtro con elenco driver vuoto; ora l’elenco aziende esclude come i driver
+le mappe di check rapido (funzione comune `checkTargets`). `browser_check`
+adeguato (mappa di check reale, legenda a quattro voci, etichette) e superato
+a 1440 e 390 px due volte di seguito; un’esecuzione intermedia era fallita
+una volta sul circolino dei risultati e non si è ripetuta. Test Rust nel
+container superati (41 + 14 + 7 + 11), con il nuovo
+`the_embedded_maps_are_the_bundled_format_two_release`. Nessuna release né
+installazione. AGENTS.md del progetto, README e
+`docs/progetto-modbus-maps.md` aggiornati.
+
 ### 2026-12-18 — Solo mappe Modbus-Maps in formato 2
 
 Su richiesta dell’utente («modifica in modo che usi solo le mappe v2») il
