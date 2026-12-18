@@ -405,16 +405,17 @@ mod tests {
     fn imported_maps_roundtrip_through_typed_tables() {
         let (_folder, store) = store();
         let mut first = catalog::tests::map("contrel-emm", "4096:78 4240:4");
-        first["modbus"]["decoder"]["rated_power_w"] = json!(3000);
+        first["decoder"]["rated_power_w"] = json!(3000);
         first["check"] = json!("contrel-new");
         first["aliases"] = json!(["contrel-emm-pv", "contrel-emm-old"]);
         let mut second = catalog::tests::map("contrel-new", "0:130");
-        second["modbus"]["extent"] = json!("auto");
-        second["modbus"]["decoder"]["fields"][0]["factor"] = json!(10);
-        second["modbus"]["decoder"]["fields"][0]["unit"] = Value::Null;
+        second["role"] = json!("check");
+        second["reads"][0]["extent"] = json!("auto");
+        second["decoder"]["fields"][0]["factor"] = json!(10);
+        second["decoder"]["fields"][0]["unit"] = Value::Null;
         let (manifest, data) = catalog::tests::bundle(vec![first, second]);
         let verified = catalog::verify(&manifest, &data, None).unwrap();
-        let bundle = Bundle { verified, tag: "v1".into(), url: "u".into(), published_at: "p".into() };
+        let bundle = Bundle { verified, tag: "v2".into(), url: "u".into(), published_at: "p".into() };
         store.import(&bundle).unwrap();
         store.import(&bundle).unwrap();
         let db = store.connect().unwrap();
