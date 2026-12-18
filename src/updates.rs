@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::{env, time::Duration};
 
 /// API address of the public repository with the program releases.
-const RELEASES: &str = "https://api.github.com/repos/somotechsrl/Fieldbus-Tookit";
+const RELEASES: &str = "https://api.github.com/repos/somotechsrl/Fieldbus-Toolkit-Releases";
 
 /// Numeric parts of a version or tag (`v0.1.12` -> [0, 1, 12]); None if not numeric.
 fn parts(version: &str) -> Option<Vec<u64>> {
