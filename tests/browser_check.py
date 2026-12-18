@@ -37,7 +37,7 @@ def english(page,width,fresh):
  assert rect(page,'#status')[:2]==status[:2] and rect(page,'#configCard')==config,(rect(page,'#status'),status,rect(page,'#configCard'),config)
  page.reload();expect(page.locator('#driver')).to_have_value('aurora-proprietary');expect(page.locator('#legend > span').first).to_be_visible()
  expect(page.locator('#lang')).to_have_value('en');expect(page.locator('#status')).to_have_text('Ready. Select an adapter and configure the device.')
- expect(page.locator('#mapsInfo')).to_have_text(re.compile(r'^Maps: Built-in · \d+$'));expect(page.locator('#firm option').first).to_have_text('All manufacturers')
+ expect(page.locator('#mapsInfo')).to_have_text(re.compile(r'^Maps: Built-in v[\d.]+ · \d+$'));expect(page.locator('#firm option').first).to_have_text('All manufacturers')
  header_controls(page);unbroken(page)
  # Same layout as the fresh Italian page: English labels do not grow the configuration or the status bar.
  # (the results card follows its legend, shorter in English on mobile).
@@ -93,7 +93,8 @@ try:
    for firm in firms:
     page.locator('#firm').select_option(firm)
     assert page.locator('#driver option').count()>0
-    assert page.evaluate("drivers.filter(d=>d.firm===$('firm').value).map(d=>d.name)")==page.locator('#driver option').evaluate_all('(options)=>options.map(o=>o.value)')
+    # Quick-check maps are reached from their full map, not listed.
+    assert page.evaluate("(()=>{const checks=new Set(drivers.map(d=>d.check).filter(Boolean));return drivers.filter(d=>d.firm===$('firm').value&&!checks.has(d.name)).map(d=>d.name)})()")==page.locator('#driver option').evaluate_all('(options)=>options.map(o=>o.value)')
    page.locator('#firm').select_option('')
    page.locator('#driver').select_option('aurora-proprietary');page.locator('#baudrate').select_option('38400')
    aurora_firm=page.evaluate("drivers.find(d=>d.name==='aurora-proprietary').firm")
@@ -111,9 +112,9 @@ try:
    assert trace_dialog['width']<=width and trace_dialog['x']>=0 and page.locator('#trace').bounding_box()['height']>=200
    page.screenshot(path=str(ROOT/'build'/f'trace-{width}.png'))
    page.locator('#closeTrace').click();expect(page.locator('#traceDialog')).not_to_be_visible();assert page.locator('#resultsCard').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}')==before_trace
-   expect(page.locator('#mapsInfo')).to_have_text(re.compile(r'^Mappe: Incorporate · \d+$'));maps_button=page.locator('#updateMaps').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}');config_info=page.locator('#configCard .section-title .info').first.bounding_box()
+   expect(page.locator('#mapsInfo')).to_have_text(re.compile(r'^Mappe: Incorporate v[\d.]+ · \d+$'));maps_button=page.locator('#updateMaps').evaluate('(e)=>{const r=e.getBoundingClientRect();return [r.width,r.height,r.left,r.top+scrollY]}');config_info=page.locator('#configCard .section-title .info').first.bounding_box()
    assert abs(config_info['width']-config_info['height'])<0.5,config_info
-   page.locator('#updateMaps').click();expect(page.locator('#mapsDialog')).to_be_visible();expect(page.locator('#mapsVersions tr')).to_have_count(5);expect(page.locator('#mapsRepository')).to_have_text('somotechsrl/Modbus-Maps');expect(page.locator('#mapsChanges')).to_contain_text('Verifica su GitHub');expect(page.locator('#mapsLegend > span')).to_have_count(3)
+   page.locator('#updateMaps').click();expect(page.locator('#mapsDialog')).to_be_visible();expect(page.locator('#mapsVersions tr')).to_have_count(5);expect(page.locator('#mapsRepository')).to_have_text('somotechsrl/Modbus-Maps');expect(page.locator('#mapsChanges')).to_contain_text('Verifica su GitHub');expect(page.locator('#mapsLegend > span')).to_have_count(4)
    dialog_box=page.locator('#mapsDialog').bounding_box();info=page.locator('#mapsDialog .info').bounding_box();assert abs(info['width']-info['height'])<0.5,info;assert dialog_box['width']<=width,dialog_box
    status_box=page.locator('#status').bounding_box();page.locator('#mapsCheck').click();expect(page.locator('#status')).to_have_class(re.compile('error'));expect(page.locator('#status')).to_contain_text('GitHub non raggiungibile');assert page.locator('#mapsDialog').bounding_box()==dialog_box and page.locator('#status').bounding_box()==status_box
    heights={page.locator(f'#{name}').bounding_box()['height'] for name in ['mapsCheck','mapsImport','mapsEmbedded','closeMaps']};assert len(heights)==1,heights
@@ -132,14 +133,14 @@ try:
    start_box=page.locator('#start').bounding_box();group=page.locator('.quick-check').bounding_box();quick_info=page.locator('.quick-check .info').bounding_box()
    assert abs(group['height']-start_box['height'])<0.5 and abs((group['y']+group['height']/2)-(start_box['y']+start_box['height']/2))<1.5,(group,start_box)
    assert quick_info['width']==quick_info['height']==22,quick_info
-   page.evaluate("""()=>{const full=drivers.find(d=>d.name==='contrel-emm');full.check='contrel-emm-check'
-    drivers.push({name:'contrel-emm-check',firm:full.firm,model:'EMM (verifica)',protocol:'Modbus',kind:'modbus',executable:true,modbus:{function:4,registers:'100:2'}})}""")
+   # contrel-emm links its quick-check map in the embedded bundle.
+   quick_map=page.evaluate("""()=>{const full=drivers.find(d=>d.name==='contrel-emm');return drivers.find(d=>d.name===full.check).modbus}""")
    page.locator('#firm').select_option('');page.locator('#driver').select_option('contrel-emm')
    assert 'contrel-emm-check' not in page.locator('#driver option').evaluate_all('(options)=>options.map(o=>o.value)'),'quick maps are not listed as drivers'
    full_registers=page.locator('#registers').input_value();full_function=page.locator('#function').input_value()
    expect(page.locator('#quick')).to_be_enabled();layout=rect(page,'#configCard');status_box=rect(page,'#status');actions=rect(page,'#configCard .actions')
    page.locator('#quick').check()
-   expect(page.locator('#registers')).to_have_value('100:2');expect(page.locator('#function')).to_have_value('4')
+   expect(page.locator('#registers')).to_have_value(quick_map['registers']);expect(page.locator('#function')).to_have_value(str(quick_map['function']))
    expect(page.locator('#registers')).to_be_disabled();expect(page.locator('#status')).to_have_text('Check rapido: contrel-emm-check')
    page.locator('#configCard .actions').screenshot(path=str(ROOT/'build'/f'quick-{width}.png'))
    assert (rect(page,'#configCard'),rect(page,'#status'),rect(page,'#configCard .actions'))==(layout,status_box,actions),(rect(page,'#configCard'),layout,rect(page,'#status'),status_box)

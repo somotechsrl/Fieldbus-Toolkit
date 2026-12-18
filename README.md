@@ -104,7 +104,16 @@ La traccia ha limiti di memoria dichiarati, con conservazione degli eventi recen
 
 ## Aggiornamento delle mappe Modbus
 
-Il catalogo incorporato nel programma è il ripiego. Il pulsante «Aggiorna DB
+Il programma incorpora un pacchetto in formato 2 di una release di
+Modbus-Maps (`vendor/modbus-maps`, con tag, data e SHA-256 in `release.json`),
+verificato all'avvio con le stesse regole di un'importazione: è la fonte delle
+mappe finché non se ne importa una più recente, e il ripiego con «Usa mappe
+incorporate». Lo si aggiorna con `python3 tools/refresh-modbus-maps.py`
+(ultima release, o `--tag`). Il catalogo condiviso di NoWireOS-U fornisce solo
+la configurazione generica, i protocolli proprietari e gli attributi di motore
+delle mappe note (per esempio il protocollo SunSpec); le sue mappe Modbus
+assenti dal pacchetto restano disponibili soltanto per i profili salvati che le
+usano. Il pulsante «Aggiorna DB
 Modbus» in Configurazione mostra la fonte attiva e, su richiesta, confronta le
 mappe installate con l'ultima release del repository **pubblico**
 `somotechsrl/Modbus-Maps` (nuove, modificate, rimosse, alias), poi le
