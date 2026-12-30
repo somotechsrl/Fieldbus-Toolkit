@@ -6,3 +6,6 @@ __pycache__/
 .venv/
 /target/
 dist/
+
+# Registro delle attività: solo in locale, su richiesta dell’utente (30 dicembre 2026).
+/ATTIVITA.md
